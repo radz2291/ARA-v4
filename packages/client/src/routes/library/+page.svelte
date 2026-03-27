@@ -3,11 +3,21 @@
   import { appState, listLibrary } from '$lib/stores/websocketStore';
   import Sidebar from '../../components/Layout/Sidebar.svelte';
   
-  onMount(() => listLibrary());
+  let isMobile = $state(false);
+  
+  onMount(() => {
+    listLibrary();
+    const checkMobile = () => { isMobile = window.innerWidth < 1024; };
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    return () => window.removeEventListener('resize', checkMobile);
+  });
 </script>
 
 <div class="flex h-screen">
-  <Sidebar />
+  {#if !isMobile}
+    <Sidebar />
+  {/if}
   <div class="flex-1 flex flex-col">
     <header class="h-14 border-b dark:border-gray-700 bg-white dark:bg-gray-800 flex items-center px-4">
       <h2 class="text-lg font-medium">Library</h2>

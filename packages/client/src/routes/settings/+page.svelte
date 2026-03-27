@@ -1,6 +1,8 @@
 <script lang="ts">
   import Sidebar from '../../components/Layout/Sidebar.svelte';
   
+  let isMobile = $state(false);
+  
   // Simple theme management
   let theme = $state('dark');
   
@@ -18,10 +20,19 @@
       document.documentElement.classList.toggle('dark', theme === 'dark');
     }
   });
+  
+  $effect(() => {
+    const checkMobile = () => { isMobile = window.innerWidth < 1024; };
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    return () => window.removeEventListener('resize', checkMobile);
+  });
 </script>
 
 <div class="flex h-screen">
-  <Sidebar />
+  {#if !isMobile}
+    <Sidebar />
+  {/if}
   <div class="flex-1 flex flex-col">
     <header class="h-14 border-b dark:border-gray-700 bg-white dark:bg-gray-800 flex items-center px-4">
       <h2 class="text-lg font-medium">Settings</h2>

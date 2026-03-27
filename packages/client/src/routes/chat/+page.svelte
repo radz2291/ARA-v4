@@ -4,8 +4,10 @@
   import ChatInput from '../../components/Chat/ChatInput.svelte';
   import { appState, activeMessages, isStreaming, createConversation } from '$lib/stores/websocketStore';
   import { onMount } from 'svelte';
+  import { on } from 'svelte/events';
   
   let messagesContainer: HTMLDivElement | undefined = $state();
+  let isMobile = $state(false);
   
   // Computed: current streaming text for active conversation
   let currentStreamingText = $derived(
@@ -14,21 +16,34 @@
       : ''
   );
   
+  onMount(() => {
+    // Check for mobile
+    const checkMobile = () => {
+      isMobile = window.innerWidth < 1024;
+    };
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    
+    // Create initial conversation if none exists
+    if ($appState.conversations.length === 0) {
+      setTimeout(() => createConversation(), 500);
+    }
+    
+    return () => window.removeEventListener('resize', checkMobile);
+  });
+  
   $effect(() => {
     if (messagesContainer) {
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
   });
-  
-  onMount(() => {
-    if ($appState.conversations.length === 0) {
-      setTimeout(() => createConversation(), 500);
-    }
-  });
 </script>
 
 <div class="flex h-screen">
-  <Sidebar />
+  <!-- Desktop Sidebar -->
+  {#if !isMobile}
+    <Sidebar />
+  {/if}
   
   <div class="flex-1 flex flex-col min-w-0">
     <header class="h-14 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex items-center px-4">
