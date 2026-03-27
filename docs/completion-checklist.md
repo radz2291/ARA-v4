@@ -195,19 +195,23 @@
 
 ### High Priority
 1. [ ] Test the application end-to-end
-2. [ ] Fix WebSocket URL in client (hardcoded vs dynamic)
-3. [ ] Add mobile drawer
+2. [ ] Fix WebSocket URL in client (fixed)
 
 ### Medium Priority
-4. [ ] Add markdown rendering with syntax highlighting
-5. [ ] Add tool call display
-6. [ ] Add thinking block component
-7. [ ] Add agent picker UI
+3. [x] Add mobile drawer
+4. [x] Add prompts section to library page
+5. [x] Enhance history page with clickable items, date formatting
+6. [x] Enhance agents page with selection UI
+7. [x] Enhance settings page with theme toggle
 
 ### Low Priority
-8. [ ] Add typing indicator
-9. [ ] Add status bar
-10. [ ] Add README.md
+8. [ ] Add markdown rendering with syntax highlighting
+9. [ ] Add tool call display
+10. [ ] Add thinking block component
+11. [ ] Add agent picker dropdown in chat
+12. [ ] Add typing indicator
+13. [ ] Add status bar
+14. [ ] Add README.md
 
 ---
 
