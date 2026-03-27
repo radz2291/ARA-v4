@@ -1,0 +1,30 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { appState, listHistory } from '$lib/stores/websocketStore';
+  import Sidebar from '../../components/Layout/Sidebar.svelte';
+  
+  onMount(() => listHistory());
+</script>
+
+<div class="flex h-screen">
+  <Sidebar />
+  <div class="flex-1 flex flex-col">
+    <header class="h-14 border-b dark:border-gray-700 bg-white dark:bg-gray-800 flex items-center px-4">
+      <h2 class="text-lg font-medium">History</h2>
+    </header>
+    <div class="flex-1 overflow-y-auto p-4">
+      {#if $appState.history.length === 0}
+        <p class="text-center text-gray-500 py-12">No history yet</p>
+      {:else}
+        <div class="space-y-2 max-w-2xl mx-auto">
+          {#each $appState.history as s (s.id)}
+            <div class="p-4 bg-white dark:bg-gray-800 rounded-lg border">
+              <p class="font-medium truncate">{s.firstMessage || 'Untitled'}</p>
+              <p class="text-sm text-gray-500">{s.messageCount} messages</p>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </div>
+</div>
