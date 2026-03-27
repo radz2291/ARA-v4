@@ -125,6 +125,18 @@ function handleMessage(msg: ServerMessage) {
       });
       break;
       
+    case 'thinking_delta':
+      // Currently thinking is displayed inline with text
+      // Could add separate thinking display in the future
+      break;
+      
+    case 'message_start':
+      appState.update(s => ({
+        ...s,
+        streaming: { ...s.streaming, [msg.conversationId]: true },
+      }));
+      break;
+      
     case 'message_end':
     case 'agent_end':
       appState.update(s => ({
@@ -171,6 +183,8 @@ export function sendMessage(conversationId: string, text: string) {
     const messages = s.messages[conversationId] ?? [];
     return {
       ...s,
+      streaming: { ...s.streaming, [conversationId]: true },
+      currentText: { ...s.currentText, [conversationId]: '' },
       messages: {
         ...s.messages,
         [conversationId]: [...messages, {
