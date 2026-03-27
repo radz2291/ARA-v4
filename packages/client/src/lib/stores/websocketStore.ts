@@ -65,11 +65,13 @@ export function connect() {
   
   connection.update(s => ({ ...s, connecting: true, error: null }));
   
-  const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = typeof window !== 'undefined' ? window.location.host : 'localhost:5173';
-  const url = `${protocol}//${host}/ws`;
+  // Use relative WebSocket URL - Vite proxy handles /ws -> ws://localhost:8080
+  // In production, this would need to be configured via environment variable
+  const wsUrl = typeof window !== 'undefined' 
+    ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
+    : 'ws://localhost:8080';
   
-  ws = new WebSocket(url);
+  ws = new WebSocket(wsUrl);
   
   ws.onopen = () => {
     connection.update(s => ({ ...s, connected: true, connecting: false, error: null }));
