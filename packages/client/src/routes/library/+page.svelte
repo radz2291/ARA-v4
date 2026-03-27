@@ -29,6 +29,22 @@
             </div>
           {/if}
         </section>
+        
+        <section>
+          <h3 class="text-sm font-semibold text-gray-500 uppercase mb-3">Prompts</h3>
+          {#if $appState.prompts.length === 0}
+            <p class="text-gray-500 text-sm">No prompts found</p>
+          {:else}
+            <div class="grid gap-3">
+              {#each $appState.prompts as p (p.name)}
+                <div class="p-4 bg-white dark:bg-gray-800 rounded-lg border">
+                  <h4 class="font-medium">{p.name}</h4>
+                  <p class="text-sm text-gray-500">{p.description}</p>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </section>
       </div>
     </div>
   </div>
