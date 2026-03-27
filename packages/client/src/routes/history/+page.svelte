@@ -4,6 +4,20 @@
   import Sidebar from '../../components/Layout/Sidebar.svelte';
   
   onMount(() => listHistory());
+  
+  function formatDate(dateStr: string): string {
+    try {
+      const date = new Date(dateStr);
+      return date.toLocaleDateString(undefined, { 
+        month: 'short', 
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    } catch {
+      return dateStr;
+    }
+  }
 </script>
 
 <div class="flex h-screen">
@@ -18,10 +32,16 @@
       {:else}
         <div class="space-y-2 max-w-2xl mx-auto">
           {#each $appState.history as s (s.id)}
-            <div class="p-4 bg-white dark:bg-gray-800 rounded-lg border">
+            <button 
+              class="w-full text-left p-4 bg-white dark:bg-gray-800 rounded-lg border hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+              onclick={() => alert('View history: ' + s.id)}
+            >
               <p class="font-medium truncate">{s.firstMessage || 'Untitled'}</p>
-              <p class="text-sm text-gray-500">{s.messageCount} messages</p>
-            </div>
+              <div class="flex items-center gap-4 mt-2 text-sm text-gray-500">
+                <span>{s.messageCount} messages</span>
+                <span>{formatDate(s.updatedAt)}</span>
+              </div>
+            </button>
           {/each}
         </div>
       {/if}
