@@ -1,0 +1,139 @@
+/**
+ * WebSocket Message Types
+ * 
+ * These define the communication protocol between client and server.
+ */
+
+// ============================================================
+// THINKING LEVEL
+// ============================================================
+
+export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
+// ============================================================
+// IMAGE CONTENT
+// ============================================================
+
+export interface ImageContent {
+  type: 'image';
+  data: string;       // base64 encoded
+  mimeType: string;   // e.g., 'image/png', 'image/jpeg'
+}
+
+// ============================================================
+// CLIENT → SERVER MESSAGES
+// ============================================================
+
+export interface CreateConversationMessage {
+  type: 'CREATE_CONVERSATION';
+  agent?: string;
+  model?: string;
+  thinkingLevel?: ThinkingLevel;
+}
+
+export interface SendMessageMessage {
+  type: 'SEND_MESSAGE';
+  conversationId: string;
+  text: string;
+  images?: ImageContent[];
+}
+
+export interface AbortMessage {
+  type: 'ABORT';
+  conversationId: string;
+}
+
+export interface SwitchConversationMessage {
+  type: 'SWITCH_CONVERSATION';
+  conversationId: string;
+}
+
+export interface DisposeConversationMessage {
+  type: 'DISPOSE_CONVERSATION';
+  conversationId: string;
+}
+
+export interface SetAgentMessage {
+  type: 'SET_AGENT';
+  conversationId: string;
+  agent: string | null;
+}
+
+export interface LoadHistoryMessage {
+  type: 'LOAD_HISTORY';
+}
+
+export interface ForkSessionMessage {
+  type: 'FORK_SESSION';
+  sessionPath: string;
+}
+
+export type ClientMessage =
+  | CreateConversationMessage
+  | SendMessageMessage
+  | AbortMessage
+  | SwitchConversationMessage
+  | DisposeConversationMessage
+  | SetAgentMessage
+  | LoadHistoryMessage
+  | ForkSessionMessage;
+
+// ============================================================
+// SERVER → CLIENT MESSAGES
+// ============================================================
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+  agent?: string;
+  model?: string;
+}
+
+export interface ConversationCreatedMessage {
+  type: 'CONVERSATION_CREATED';
+  conversation: ConversationSummary;
+}
+
+export interface ConversationDisposedMessage {
+  type: 'CONVERSATION_DISPOSED';
+  conversationId: string;
+}
+
+export interface SdkEventMessage {
+  type: 'SDK_EVENT';
+  conversationId: string;
+  event: import('./sdk').SdkEvent;
+}
+
+export interface HistoryLoadedMessage {
+  type: 'HISTORY_LOADED';
+  sessions: SessionInfo[];
+}
+
+export interface ErrorMessage {
+  type: 'ERROR';
+  message: string;
+  conversationId?: string;
+  code?: string;
+}
+
+export type ServerMessage =
+  | ConversationCreatedMessage
+  | ConversationDisposedMessage
+  | SdkEventMessage
+  | HistoryLoadedMessage
+  | ErrorMessage;
+
+// ============================================================
+// SESSION INFO (for history)
+// ============================================================
+
+export interface SessionInfo {
+  id: string;
+  path: string;
+  firstMessage: string;
+  messageCount: number;
+  cwd: string;
+  timestamp: string;
+}

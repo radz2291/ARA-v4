@@ -1,20 +1,33 @@
 {
-  "name": "@ara-v4/root",
+  "name": "ara",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
-  "workspaces": [
-    "packages/*"
-  ],
+  "description": "ARA - Advanced Resolution Agent",
   "scripts": {
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
-    "dev:client": "npm run dev --workspace=@ara-v4/client",
-    "dev:server": "npm run dev --workspace=@ara-v4/server",
-    "build": "npm run build --workspace=@ara-v4/client",
-    "start": "npm run start --workspace=@ara-v4/server"
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
+  },
+  "dependencies": {
+    "@mariozechner/pi-coding-agent": "latest",
+    "xstate": "^5.29.0"
   },
   "devDependencies": {
-    "concurrently": "^9.0.0",
-    "typescript": "^5.6.0"
-  }
+    "@sveltejs/adapter-auto": "^6.0.0",
+    "@sveltejs/kit": "^2.16.0",
+    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@tailwindcss/typography": "^0.5.15",
+    "@types/ws": "^8.5.14",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "svelte": "^5.19.0",
+    "svelte-check": "^4.1.4",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11",
+    "ws": "^8.18.0"
+  },
+  "type": "module"
 }
