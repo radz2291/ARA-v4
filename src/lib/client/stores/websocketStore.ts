@@ -16,7 +16,7 @@ import type {
   DisplayMessage,
   AssistantMessage,
 } from '$lib/shared/types/conversation';
-import { createAssistantMessage } from '$lib/shared/types/conversation';
+import { createAssistantMessage, createUserMessage } from '$lib/shared/types/conversation';
 
 // ============================================================
 // SIMPLE STATE - Using array instead of Map for Svelte 5 reactivity
@@ -131,11 +131,6 @@ function createWebSocketStore() {
         update(s => ({ ...s, error: msg.message }));
         console.error('[WebSocket] Server error:', msg.message);
         break;
-        
-      case 'SDK_ERROR':
-        // Handle error events from server
-        update(s => ({ ...s, error: msg.message }));
-        break;
     }
   }
   
@@ -188,95 +183,128 @@ function createWebSocketStore() {
       }
       
       const conv = s.conversations[convIndex];
-      const newMessages = [...conv.messages];
-      let messagesChanged = false;
+      let newMessages = [...conv.messages];
+      let newIsStreaming = conv.isStreaming;
+      let newTitle = conv.title;
       
       switch (event.type) {
         case 'message_start':
-          const newMsg = createAssistantMessage();
-          newMessages.push(newMsg);
-          messagesChanged = true;
-          conv.isStreaming = true;
+          // Create new assistant message
+          newMessages = [...newMessages, createAssistantMessage()];
+          newIsStreaming = true;
           console.log('[Store] Message started');
           break;
           
         case 'message_update':
-          const lastMsg = newMessages[newMessages.length - 1] as AssistantMessage | undefined;
-          if (lastMsg?.role === 'assistant' && lastMsg.isStreaming) {
-            if (event.assistantMessageEvent?.type === 'text_delta') {
-              lastMsg.content = (lastMsg.content || '') + event.assistantMessageEvent.delta;
-              messagesChanged = true;
-            } else if (event.assistantMessageEvent?.type === 'thinking_delta') {
-              lastMsg.thinking = (lastMsg.thinking || '') + event.assistantMessageEvent.delta;
-              messagesChanged = true;
+          // Find the streaming assistant message and update it (immutably)
+          const lastMsgIndex = newMessages.length - 1;
+          const lastMsg = newMessages[lastMsgIndex];
+          
+          if (lastMsg?.role === 'assistant' && (lastMsg as AssistantMessage).isStreaming) {
+            const assistantMsg = lastMsg as AssistantMessage;
+            const assistantMessageEvent = event.assistantMessageEvent;
+            
+            if (assistantMessageEvent?.type === 'text_delta') {
+              newMessages[lastMsgIndex] = {
+                ...assistantMsg,
+                content: (assistantMsg.content || '') + assistantMessageEvent.delta,
+              };
+            } else if (assistantMessageEvent?.type === 'thinking_delta') {
+              newMessages[lastMsgIndex] = {
+                ...assistantMsg,
+                thinking: (assistantMsg.thinking || '') + assistantMessageEvent.delta,
+              };
             }
           }
           break;
           
         case 'tool_execution_start':
-          const assistantWithTools = newMessages.find(
+          // Add tool call to the streaming message
+          const toolMsgIndex = newMessages.findIndex(
             m => m.role === 'assistant' && (m as AssistantMessage).isStreaming
-          ) as AssistantMessage | undefined;
-          if (assistantWithTools) {
-            assistantWithTools.toolCalls.push({
-              id: event.toolCallId,
-              name: event.toolName,
-              args: event.args,
-              status: 'running',
-            });
-            messagesChanged = true;
+          );
+          if (toolMsgIndex !== -1) {
+            const toolMsg = newMessages[toolMsgIndex] as AssistantMessage;
+            newMessages[toolMsgIndex] = {
+              ...toolMsg,
+              toolCalls: [
+                ...toolMsg.toolCalls,
+                {
+                  id: event.toolCallId,
+                  name: event.toolName,
+                  args: event.args,
+                  status: 'running' as const,
+                },
+              ],
+            };
           }
           break;
           
         case 'tool_execution_end':
-          const toolMsg = newMessages.find(
+          // Update tool call status
+          const toolEndIndex = newMessages.findIndex(
             m => m.role === 'assistant' && (m as AssistantMessage).isStreaming
-          ) as AssistantMessage | undefined;
-          if (toolMsg) {
-            const toolCall = toolMsg.toolCalls.find(tc => tc.id === event.toolCallId);
-            if (toolCall) {
-              toolCall.status = event.isError ? 'error' : 'completed';
-              toolCall.result = event.result;
-              if (event.isError) {
-                toolCall.error = String(event.result);
-              }
-              messagesChanged = true;
-            }
+          );
+          if (toolEndIndex !== -1) {
+            const toolEndMsg = newMessages[toolEndIndex] as AssistantMessage;
+            const toolCalls = toolEndMsg.toolCalls.map(tc => 
+              tc.id === event.toolCallId
+                ? {
+                    ...tc,
+                    status: event.isError ? 'error' as const : 'completed' as const,
+                    result: event.result,
+                    error: event.isError ? String(event.result) : undefined,
+                  }
+                : tc
+            );
+            newMessages[toolEndIndex] = {
+              ...toolEndMsg,
+              toolCalls,
+            };
           }
           break;
           
         case 'agent_end':
-          const streamingMsg = newMessages.find(
+          // Mark streaming as complete
+          const streamingIndex = newMessages.findIndex(
             m => m.role === 'assistant' && (m as AssistantMessage).isStreaming
-          ) as AssistantMessage | undefined;
-          if (streamingMsg) {
-            streamingMsg.isStreaming = false;
-            messagesChanged = true;
+          );
+          if (streamingIndex !== -1) {
+            const streamingMsg = newMessages[streamingIndex] as AssistantMessage;
+            newMessages[streamingIndex] = {
+              ...streamingMsg,
+              isStreaming: false,
+            };
           }
-          conv.isStreaming = false;
+          newIsStreaming = false;
           
           // Auto-title
-          if (conv.title === 'New Chat' && newMessages.length > 0) {
+          if (newTitle === 'New Chat' && newMessages.length > 0) {
             const firstUserMsg = newMessages.find(m => m.role === 'user');
             if (firstUserMsg) {
-              conv.title = firstUserMsg.content.slice(0, 50) + (firstUserMsg.content.length > 50 ? '...' : '');
+              newTitle = firstUserMsg.content.slice(0, 50) + (firstUserMsg.content.length > 50 ? '...' : '');
             }
           }
           console.log('[Store] Agent ended');
           break;
           
         case 'auto_retry_start':
-          // Update state to show retrying
-          conv.isStreaming = true;
+          newIsStreaming = true;
           break;
           
         case 'auto_retry_end':
-          // Final state - will be handled by subsequent agent_end
+          // Will be handled by subsequent agent_end
           break;
       }
       
-      // Create new conversation with updated messages
-      const newConv = { ...conv, messages: newMessages, updatedAt: new Date() };
+      // Create new conversation with updated state
+      const newConv = { 
+        ...conv, 
+        messages: newMessages, 
+        isStreaming: newIsStreaming,
+        title: newTitle,
+        updatedAt: new Date() 
+      };
       
       const newConversations = [...s.conversations];
       newConversations[convIndex] = newConv;
@@ -311,13 +339,7 @@ function createWebSocketStore() {
       if (convIndex === -1) return s;
       
       const conv = s.conversations[convIndex];
-      const newMessages = [...conv.messages, {
-        role: 'user',
-        id: crypto.randomUUID(),
-        content: text,
-        images,
-        timestamp: Date.now(),
-      }];
+      const newMessages = [...conv.messages, createUserMessage(text, images)];
       
       const newConv = { ...conv, messages: newMessages, updatedAt: new Date() };
       const newConversations = [...s.conversations];

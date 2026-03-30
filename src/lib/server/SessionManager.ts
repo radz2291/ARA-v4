@@ -97,7 +97,8 @@ export class SessionManagerClass {
         // Parse model string "provider/model-id" 
         const parts = model.split('/');
         if (parts.length === 2) {
-          modelToUse = getModel(parts[0], parts[1]);
+          // Cast to any to avoid complex generic inference issues
+          modelToUse = (getModel as any)(parts[0], parts[1]);
           if (modelToUse) {
             console.log(`[SessionManager] Using model: ${parts[0]}/${parts[1]}`);
           }
@@ -116,7 +117,7 @@ export class SessionManagerClass {
       });
 
       // Subscribe to SDK events
-      session.subscribe((sdkEvent: SdkEvent) => {
+      session.subscribe((sdkEvent) => {
         // Handle retry events
         if (sdkEvent.type === 'auto_retry_start') {
           console.log('[SessionManager] Retry:', (sdkEvent as any).errorMessage);
@@ -145,7 +146,7 @@ export class SessionManagerClass {
           this.broadcast(conv.clientIds, {
             type: 'SDK_EVENT',
             conversationId: id,
-            event: sdkEvent,
+            event: sdkEvent as SdkEvent,
           });
         }
       });
@@ -265,13 +266,13 @@ export class SessionManagerClass {
       });
 
       // Subscribe to events
-      session.subscribe((sdkEvent: SdkEvent) => {
+      session.subscribe((sdkEvent) => {
         const conv = this.conversations.get(conversationId);
         if (conv) {
           this.broadcast(conv.clientIds, {
             type: 'SDK_EVENT',
             conversationId,
-            event: sdkEvent,
+            event: sdkEvent as SdkEvent,
           });
         }
       });

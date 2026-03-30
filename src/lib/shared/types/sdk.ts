@@ -3,119 +3,40 @@
  * 
  * These match the events emitted by AgentSession.subscribe() from Pi SDK.
  * Forwarded directly from SDK to clients via WebSocket.
+ * 
+ * Note: We use a loose type here since we just forward events to the client.
+ * The client handles the specific event structure.
  */
 
 // ============================================================
-// MESSAGE EVENTS
+// SDK EVENT (loose type for forwarding)
 // ============================================================
 
-export interface MessageStartEvent {
-  type: 'message_start';
+export interface SdkEvent {
+  type: string;
+  [key: string]: unknown;
 }
 
-export interface MessageUpdateEvent {
+// ============================================================
+// HELPER: Check if event has text_delta
+// ============================================================
+
+export function isTextDeltaEvent(event: SdkEvent): event is SdkEvent & {
   type: 'message_update';
-  assistantMessageEvent: 
-    | { type: 'text_delta'; delta: string }
-    | { type: 'thinking_delta'; delta: string };
+  assistantMessageEvent: { type: 'text_delta'; delta: string };
+} {
+  return (
+    event.type === 'message_update' &&
+    (event as any).assistantMessageEvent?.type === 'text_delta'
+  );
 }
 
-export interface MessageEndEvent {
-  type: 'message_end';
+export function isThinkingDeltaEvent(event: SdkEvent): event is SdkEvent & {
+  type: 'message_update';
+  assistantMessageEvent: { type: 'thinking_delta'; delta: string };
+} {
+  return (
+    event.type === 'message_update' &&
+    (event as any).assistantMessageEvent?.type === 'thinking_delta'
+  );
 }
-
-// ============================================================
-// AGENT EVENTS
-// ============================================================
-
-export interface AgentStartEvent {
-  type: 'agent_start';
-}
-
-export interface AgentEndEvent {
-  type: 'agent_end';
-  messages: unknown[];
-}
-
-// ============================================================
-// TURN EVENTS
-// ============================================================
-
-export interface TurnStartEvent {
-  type: 'turn_start';
-}
-
-export interface TurnEndEvent {
-  type: 'turn_end';
-  message: unknown;
-  toolResults: unknown[];
-}
-
-// ============================================================
-// TOOL EVENTS
-// ============================================================
-
-export interface ToolExecutionStartEvent {
-  type: 'tool_execution_start';
-  toolCallId: string;
-  toolName: string;
-  args: Record<string, unknown>;
-}
-
-export interface ToolExecutionUpdateEvent {
-  type: 'tool_execution_update';
-  toolCallId: string;
-  partialResult: unknown;
-}
-
-export interface ToolExecutionEndEvent {
-  type: 'tool_execution_end';
-  toolCallId: string;
-  toolName: string;
-  result: unknown;
-  isError: boolean;
-}
-
-// ============================================================
-// COMPACTION EVENTS
-// ============================================================
-
-export interface AutoCompactionStartEvent {
-  type: 'auto_compaction_start';
-}
-
-export interface AutoCompactionEndEvent {
-  type: 'auto_compaction_end';
-}
-
-// ============================================================
-// RETRY EVENTS
-// ============================================================
-
-export interface AutoRetryStartEvent {
-  type: 'auto_retry_start';
-}
-
-export interface AutoRetryEndEvent {
-  type: 'auto_retry_end';
-}
-
-// ============================================================
-// UNION TYPE
-// ============================================================
-
-export type SdkEvent =
-  | MessageStartEvent
-  | MessageUpdateEvent
-  | MessageEndEvent
-  | AgentStartEvent
-  | AgentEndEvent
-  | TurnStartEvent
-  | TurnEndEvent
-  | ToolExecutionStartEvent
-  | ToolExecutionUpdateEvent
-  | ToolExecutionEndEvent
-  | AutoCompactionStartEvent
-  | AutoCompactionEndEvent
-  | AutoRetryStartEvent
-  | AutoRetryEndEvent;
