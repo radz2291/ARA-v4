@@ -52,7 +52,6 @@ export interface Conversation {
   title: string;
   messages: DisplayMessage[];
   agent: string | null;
-  model: string | null;
   isStreaming: boolean;
   createdAt: Date;
   updatedAt: Date;

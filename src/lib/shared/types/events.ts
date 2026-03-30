@@ -27,7 +27,6 @@ export interface ImageContent {
 export interface CreateConversationMessage {
   type: 'CREATE_CONVERSATION';
   agent?: string;
-  model?: string;
   thinkingLevel?: ThinkingLevel;
 }
 
@@ -87,7 +86,6 @@ export interface ConversationSummary {
   title: string;
   createdAt: string;
   agent?: string;
-  model?: string;
 }
 
 export interface ConversationCreatedMessage {

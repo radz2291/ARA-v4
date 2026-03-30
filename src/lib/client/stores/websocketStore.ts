@@ -140,7 +140,6 @@ function createWebSocketStore() {
       title: summary.title,
       messages: [],
       agent: summary.agent || null,
-      model: summary.model || null,
       isStreaming: false,
       createdAt: new Date(summary.createdAt),
       updatedAt: new Date(),
@@ -326,10 +325,8 @@ function createWebSocketStore() {
     }
   }
   
-  function createConversation(options: { agent?: string; model?: string } = {}) {
-    // Use stored model if not provided in options
-    const model = options.model || currentModel;
-    send({ type: 'CREATE_CONVERSATION', ...options, model });
+  function createConversation(options: { agent?: string } = {}) {
+    send({ type: 'CREATE_CONVERSATION', ...options });
   }
   
   function sendMessage(conversationId: string, text: string, images?: any[]) {
@@ -380,13 +377,6 @@ function createWebSocketStore() {
     update(s => ({ ...s, error: null }));
   }
   
-  // Store selected model for new conversations
-  let currentModel = '';
-  
-  function setModel(model: string) {
-    currentModel = model;
-  }
-  
   return {
     subscribe,
     connect,
@@ -400,7 +390,6 @@ function createWebSocketStore() {
     loadHistory,
     forkSession,
     clearError,
-    setModel,
   };
 }
 

@@ -9,24 +9,6 @@
   
   let { children }: Props = $props();
   
-  let selectedModel = $state('minimax/MiniMax-M2.5');
-  
-  // Available models (provider/model-id format)
-  const models = [
-    { value: 'minimax/MiniMax-M2.5', label: 'MiniMax M2.5' },
-    { value: 'anthropic/claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
-    { value: 'anthropic/claude-opus-4-5', label: 'Claude Opus 4' },
-    { value: 'openai/gpt-4o', label: 'GPT-4o' },
-    { value: 'openai/o3', label: 'OpenAI O3' },
-    { value: 'google/gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-  ];
-  
-  function handleModelChange(e: Event) {
-    const target = e.target as HTMLSelectElement;
-    selectedModel = target.value;
-    wsStore.setModel(selectedModel);
-  }
-  
   // Connect WebSocket on mount
   onMount(() => {
     wsStore.connect();
@@ -43,17 +25,6 @@
       <span class="text-xs text-gray-500 ml-2">Advanced Resolution Agent</span>
       
       <div class="ml-auto flex items-center gap-4">
-        <!-- Model Selector -->
-        <select
-          value={selectedModel}
-          onchange={handleModelChange}
-          class="text-sm bg-gray-700 border border-gray-600 rounded px-2 py-1 text-gray-200 focus:outline-none focus:ring-2 focus:ring-ara-500"
-        >
-          {#each models as model}
-            <option value={model.value}>{model.label}</option>
-          {/each}
-        </select>
-        
         <!-- Connection Status -->
         {#if $connecting}
           <span class="text-xs text-yellow-400">Connecting...</span>
@@ -82,6 +53,7 @@
     <button 
       onclick={() => wsStore.clearError()}
       class="text-red-400 hover:text-red-300"
+      aria-label="Dismiss error"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />

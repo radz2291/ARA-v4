@@ -12,7 +12,6 @@ import {
   DefaultResourceLoader,
   type AgentSession,
 } from '@mariozechner/pi-coding-agent';
-import { getModel } from '@mariozechner/pi-ai';
 import type { WebSocket } from 'ws';
 import type { ServerMessage, ClientMessage, ConversationSummary } from '$lib/shared/types/events';
 import type { SdkEvent } from '$lib/shared/types/sdk';
@@ -74,7 +73,7 @@ export class SessionManagerClass {
   // CONVERSATION MANAGEMENT
   // ============================================================
 
-  async createConversation(clientId: string, agent?: string, model?: string) {
+  async createConversation(clientId: string, agent?: string) {
     if (this.conversations.size >= this.maxConversations) {
       this.sendError(clientId, 'Maximum conversations reached');
       return;
@@ -91,20 +90,6 @@ export class SessionManagerClass {
     try {
       console.log(`[SessionManager] Creating conversation: ${id}`);
 
-      // Determine model to use
-      let modelToUse = undefined;
-      if (model) {
-        // Parse model string "provider/model-id" 
-        const parts = model.split('/');
-        if (parts.length === 2) {
-          // Cast to any to avoid complex generic inference issues
-          modelToUse = (getModel as any)(parts[0], parts[1]);
-          if (modelToUse) {
-            console.log(`[SessionManager] Using model: ${parts[0]}/${parts[1]}`);
-          }
-        }
-      }
-
       // Create SDK session
       const { session } = await createAgentSession({
         sessionManager: PiSessionManager.inMemory(),
@@ -113,7 +98,6 @@ export class SessionManagerClass {
         resourceLoader: new DefaultResourceLoader({
           cwd: process.cwd(),
         }),
-        model: modelToUse,
       });
 
       // Subscribe to SDK events
@@ -298,7 +282,7 @@ export class SessionManagerClass {
   handleMessage(clientId: string, msg: ClientMessage) {
     switch (msg.type) {
       case 'CREATE_CONVERSATION':
-        this.createConversation(clientId, msg.agent, msg.model);
+        this.createConversation(clientId, msg.agent);
         break;
 
       case 'SEND_MESSAGE':
