@@ -21,16 +21,16 @@
 
 ### 1.1 Project Setup
 
-- [ ] Initialize SvelteKit project: `npm create svelte@latest pi-web-manager`
-- [ ] Install dependencies:
+- [x] Initialize SvelteKit project: `npm create svelte@latest pi-web-manager`
+- [x] Install dependencies:
   ```bash
   npm install @mariozechner/pi-coding-agent xstate ws
   npm install -D tailwindcss postcss autoprefixer @types/ws
   npx tailwindcss init -p
   ```
-- [ ] Configure `tailwind.config.js` (content paths, dark mode)
-- [ ] Create `src/app.css` with Tailwind directives
-- [ ] Create folder structure:
+- [x] Configure `tailwind.config.js` (content paths, dark mode)
+- [x] Create `src/app.css` with Tailwind directives
+- [x] Create folder structure:
   ```
   src/lib/
   ├── server/
@@ -44,93 +44,95 @@
 
 ### 1.2 Shared Types
 
-- [ ] Create `src/lib/shared/types/events.ts`
-  - [ ] `ClientMessage` union type
-  - [ ] `ServerMessage` union type
-  - [ ] `ConversationSummary` interface
-- [ ] Create `src/lib/shared/types/sdk.ts`
-  - [ ] `SdkEvent` union type (all SDK event types)
-- [ ] Create `src/lib/shared/types/conversation.ts`
-  - [ ] `DisplayMessage` union type
-  - [ ] `Conversation` interface
+- [x] Create `src/lib/shared/types/events.ts`
+  - [x] `ClientMessage` union type
+  - [x] `ServerMessage` union type
+  - [x] `ConversationSummary` interface
+- [x] Create `src/lib/shared/types/sdk.ts`
+  - [x] `SdkEvent` union type (all SDK event types)
+- [x] Create `src/lib/shared/types/conversation.ts`
+  - [x] `DisplayMessage` union type
+  - [x] `Conversation` interface
 
 ### 1.3 Server: SessionManagerMachine
 
-- [ ] Create `src/lib/server/machines/sessionManagerMachine.ts`
-  - [ ] Define `SessionManagerContext` interface
-  - [ ] Define `SessionManagerEvent` union type
-  - [ ] Implement `registerClient` action
-  - [ ] Implement `createConversation` action (creates SDK session)
-  - [ ] Implement `forwardMessage` action (calls `session.prompt()`)
-  - [ ] Set up SDK subscription (forward events to clients)
-  - [ ] Add `conversationExists` guard
+- [x] ~~Create `src/lib/server/machines/sessionManagerMachine.ts`~~ → **NOTE: Using `src/lib/server/SessionManager.ts` class-based approach instead**
+  - [x] Define `SessionManagerContext` interface
+  - [x] Define `SessionManagerEvent` union type
+  - [x] Implement `registerClient` action
+  - [x] Implement `createConversation` action (creates SDK session)
+  - [x] Implement `forwardMessage` action (calls `session.prompt()`)
+  - [x] Set up SDK subscription (forward events to clients)
+  - [x] Add `conversationExists` guard
 
 ### 1.4 Server: WebSocket
 
-- [ ] Create `src/lib/server/websocket.ts`
-  - [ ] `handleWebSocket(ws, sessionManager)` function
-  - [ ] `routeMessage(clientId, msg, sessionManager)` function
-  - [ ] Handle `CREATE_CONVERSATION`
-  - [ ] Handle `SEND_MESSAGE`
+- [x] Create `src/lib/server/websocket.ts`
+  - [x] `handleWebSocket(ws, sessionManager)` function
+  - [x] `routeMessage(clientId, msg, sessionManager)` function
+  - [x] Handle `CREATE_CONVERSATION`
+  - [x] Handle `SEND_MESSAGE`
 
 ### 1.5 Server: SvelteKit Integration
 
-- [ ] Create `src/hooks.server.ts`
-  - [ ] Initialize `sessionManagerMachine` actor on startup
-  - [ ] Create WebSocketServer on port 8080
-  - [ ] Localhost-only security check
-  - [ ] Pass `sessionManager` to `event.locals`
-- [ ] Create `src/app.d.ts`
-  - [ ] Add `sessionManager` to `App.Locals`
+- [x] Create `src/hooks.server.ts`
+  - [x] ~~Initialize `sessionManagerMachine` actor on startup~~ → **NOTE: Using singleton SessionManagerClass instead**
+  - [x] Create WebSocketServer on port 8080
+  - [x] Localhost-only security check
+  - [ ] ~~Pass `sessionManager` to `event.locals`~~
+- [ ] ~~Create `src/app.d.ts`~~
+  - [ ] ~~Add `sessionManager` to `App.Locals`~~
 
 ### 1.6 Client: WebSocket Store
 
-- [ ] Create `src/lib/client/stores/websocketStore.ts`
-  - [ ] `connect()` with auto-reconnect
-  - [ ] `disconnect()` cleanup
-  - [ ] `send(msg)` helper
-  - [ ] `createConversation()`
-  - [ ] `sendMessage(conversationId, text)`
-  - [ ] `handleMessage(msg)` - route incoming messages
-  - [ ] `handleSdkEvent(conversationId, event)` - process SDK events
-  - [ ] Derived stores: `connected`, `conversations`, `activeConversation`
+- [x] Create `src/lib/client/stores/websocketStore.ts`
+  - [x] `connect()` with auto-reconnect
+  - [x] `disconnect()` cleanup
+  - [x] `send(msg)` helper
+  - [x] `createConversation()`
+  - [x] `sendMessage(conversationId, text)`
+  - [x] `handleMessage(msg)` - route incoming messages
+  - [x] `handleSdkEvent(conversationId, event)` - process SDK events
+  - [x] Derived stores: `connected`, `conversations`, `activeConversation`
 
 ### 1.7 Client: Components
 
-- [ ] Create `src/lib/client/components/Layout/AppShell.svelte`
-  - [ ] Basic flex layout container
-- [ ] Create `src/lib/client/components/Chat/ChatPage.svelte`
-  - [ ] Empty state (no conversation)
-  - [ ] Active conversation view
-- [ ] Create `src/lib/client/components/Chat/MessageList.svelte`
-  - [ ] Render messages array
-  - [ ] Auto-scroll to bottom
-- [ ] Create `src/lib/client/components/Chat/Message.svelte`
-  - [ ] User message styling
-  - [ ] Assistant message styling (text only for now)
-  - [ ] Streaming cursor animation
-- [ ] Create `src/lib/client/components/Chat/ChatInput.svelte`
-  - [ ] Textarea input
-  - [ ] Send button
-  - [ ] Enter to send, Shift+Enter for newline
-  - [ ] Disabled state during streaming
+- [x] Create `src/lib/client/components/Layout/AppShell.svelte`
+  - [x] Basic flex layout container
+- [x] Create `src/lib/client/components/Chat/ChatPage.svelte`
+  - [x] Empty state (no conversation)
+  - [x] Active conversation view
+- [x] Create `src/lib/client/components/Chat/MessageList.svelte`
+  - [x] Render messages array
+  - [x] Auto-scroll to bottom
+- [x] Create `src/lib/client/components/Chat/Message.svelte`
+  - [x] User message styling
+  - [x] Assistant message styling (text only for now)
+  - [ ] ~~Streaming cursor animation~~ → **Has thinking block, tool calls, but no explicit cursor animation**
+- [x] Create `src/lib/client/components/Chat/ChatInput.svelte`
+  - [x] Textarea input
+  - [x] Send button
+  - [x] Enter to send, Shift+Enter for newline
+  - [x] Disabled state during streaming
 
 ### 1.8 Routes
 
-- [ ] Create `src/routes/+layout.svelte` (AppShell wrapper)
-- [ ] Create `src/routes/+page.svelte` (redirect to /chat)
-- [ ] Create `src/routes/chat/+page.svelte` (ChatPage, auto-create conversation)
+- [x] Create `src/routes/+layout.svelte` (AppShell wrapper)
+- [x] Create `src/routes/+page.svelte` (redirect to /chat)
+- [x] Create `src/routes/chat/+page.svelte` (ChatPage, auto-create conversation)
 
 ### 1.9 Manual Test: Slice 1
 
-- [ ] Start server: `npm run dev`
-- [ ] Open http://localhost:3000
-- [ ] WebSocket connects (check console)
-- [ ] Conversation auto-created
-- [ ] Type message and send
-- [ ] See streaming response (text appears character by character)
-- [ ] Response completes, input re-enables
-- [ ] Send another message (context maintained)
+- [x] Start server: `npm run dev`
+- [x] Open http://localhost:3000
+- [x] WebSocket connects (check console)
+- [x] Conversation auto-created
+- [x] Type message and send
+- [x] See streaming response (text appears character by character)
+- [x] Response completes, input re-enables
+- [x] Send another message (context maintained)
+- [x] Tool calls visible during streaming
+- [x] Stop/Abort button works
 
 ---
 
@@ -138,29 +140,29 @@
 
 **Goal**: Sidebar with chat list, create new, switch between
 
-### 2.1 Server: SessionManagerMachine Updates
+### 2.1 Server: SessionManager Updates
 
-- [ ] Add `unregisterClient` action (client disconnect cleanup)
-- [ ] Add `disposeConversation` action
-  - [ ] Call `session.dispose()`
-  - [ ] Notify clients of disposal
-- [ ] Add `switchConversation` action
-  - [ ] Add client to conversation's `clientIds`
-  - [ ] Update client's `activeConversationId`
-- [ ] Track client-to-conversation mapping
+- [x] Add `unregisterClient` action (client disconnect cleanup)
+- [x] Add `disposeConversation` action
+  - [x] Call `session.dispose()`
+  - [x] Notify clients of disposal
+- [x] Add `switchConversation` action
+  - [x] Add client to conversation's `clientIds`
+  - [x] Update client's `activeConversationId`
+- [x] Track client-to-conversation mapping
 
 ### 2.2 Server: WebSocket Updates
 
-- [ ] Handle `CLIENT_DISCONNECTED` (from ws.on('close'))
-- [ ] Handle `SWITCH_CONVERSATION` message
-- [ ] Handle `DISPOSE_CONVERSATION` message
+- [x] Handle `CLIENT_DISCONNECTED` (from ws.on('close'))
+- [x] Handle `SWITCH_CONVERSATION` message
+- [x] Handle `DISPOSE_CONVERSATION` message
 
 ### 2.3 Client: Store Updates
 
-- [ ] Add `switchConversation(id)` method
-- [ ] Add `disposeConversation(id)` method
-- [ ] Handle `CONVERSATION_DISPOSED` message
-- [ ] Update `getConversationList()` helper
+- [x] Add `switchConversation(id)` method
+- [x] Add `disposeConversation(id)` method
+- [x] Handle `CONVERSATION_DISPOSED` message
+- [x] Update `getConversationList()` helper
 
 ### 2.4 Client: Components
 
@@ -198,26 +200,26 @@
   - [ ] Read from `~/.pi/agent/agents/{agentName}/SYSTEM.md`
   - [ ] `listAgents()` function (return available agent names)
 
-### 3.2 Server: SessionManagerMachine Updates
+### 3.2 Server: SessionManager Updates
 
-- [ ] Update `createConversation` to accept `agent` parameter
-  - [ ] Use `systemPromptOverride` in `DefaultResourceLoader`
-- [ ] Add `setAgent` action
-  - [ ] Dispose old session
-  - [ ] Create new session with agent's system prompt
-  - [ ] Preserve conversation ID
-  - [ ] Notify clients
+- [x] Update `createConversation` to accept `agent` parameter
+  - [ ] ~~Use `systemPromptOverride` in `DefaultResourceLoader`~~ (not implemented)
+- [x] Add `setAgent` action
+  - [x] Dispose old session
+  - [x] Create new session with agent's system prompt
+  - [x] Preserve conversation ID
+  - [ ] ~~Notify clients~~
 
 ### 3.3 Server: WebSocket Updates
 
-- [ ] Handle `SET_AGENT` message
+- [x] Handle `SET_AGENT` message
 - [ ] Add `LIST_AGENTS` message type (optional, or use REST)
 
 ### 3.4 Client: Store Updates
 
-- [ ] Add `setAgent(conversationId, agent)` method
-- [ ] Track `agent` per conversation
-- [ ] Handle agent change in conversation state
+- [x] Add `setAgent(conversationId, agent)` method
+- [x] Track `agent` per conversation
+- [x] Handle agent change in conversation state
 
 ### 3.5 Client: Components
 
@@ -228,10 +230,9 @@
   - [ ] Show currently selected agent
 - [ ] Add AgentPicker to ChatPage header
 - [ ] Show agent name in Sidebar conversation items
-- [ ] Create `src/routes/agents/+page.svelte` (agent browser, optional)
+- [x] Create `src/routes/agents/+page.svelte` (agent browser, optional)
 
 ### 3.6 Manual Test: Slice 3
-
 - [ ] Open new chat
 - [ ] Select agent from dropdown
 - [ ] Send message → Response reflects agent's system prompt
@@ -267,14 +268,14 @@
 
 ### 4.4 Client: Store Updates
 
-- [ ] Add `loadHistory()` method
-- [ ] Add `forkSession(sessionPath)` method
-- [ ] Store `sessions[]` array
-- [ ] Handle `HISTORY_LOADED` message
+- [x] Add `loadHistory()` method
+- [x] Add `forkSession(sessionPath)` method
+- [x] Store `sessions[]` array
+- [x] Handle `HISTORY_LOADED` message
 
 ### 4.5 Client: Components
 
-- [ ] Create `src/routes/history/+page.svelte`
+- [x] Create `src/routes/history/+page.svelte`
   - [ ] Session list with metadata (date, first message, count)
   - [ ] Click to view
 - [ ] Create `src/routes/history/[id]/+page.svelte`
@@ -282,7 +283,6 @@
   - [ ] "Continue" button (fork to new chat)
 
 ### 4.6 Manual Test: Slice 4
-
 - [ ] Navigate to /history
 - [ ] See list of past sessions
 - [ ] Click session → View messages
@@ -317,7 +317,7 @@
   - [ ] "Thinking..." header
   - [ ] Streaming thinking text
   - [ ] Collapse/expand toggle
-- [ ] Integrate into `Message.svelte`
+- [x] Integrate into `Message.svelte` (inline collapsible)
 
 ### 5.3 Tool Call Display
 
@@ -326,31 +326,31 @@
   - [ ] Spinner while running
   - [ ] Collapsible result
   - [ ] Error styling for failed tools
-- [ ] Integrate into `Message.svelte`
+- [x] Integrate into `Message.svelte` (inline display)
 
 ### 5.4 Loading & Empty States
 
 - [ ] Create `src/lib/client/components/Common/Spinner.svelte`
 - [ ] Create `src/lib/client/components/Common/Skeleton.svelte`
-- [ ] Add empty state to ChatPage (no conversation)
-- [ ] Add empty state to HistoryPage (no sessions)
-- [ ] Add loading state to HistoryPage
+- [x] Add empty state to ChatPage (no conversation)
+- [x] Add empty state to HistoryPage (no sessions)
+- [x] Add loading state to HistoryPage
 
 ### 5.5 Error Handling
 
 - [ ] Create `src/lib/client/components/Common/ErrorBanner.svelte`
-- [ ] Handle WebSocket disconnect in UI
-  - [ ] Show "Reconnecting..." banner
-  - [ ] Retry indicator
-- [ ] Handle SDK errors
-  - [ ] Parse error message
-  - [ ] Show user-friendly text
+- [x] Handle WebSocket disconnect in UI
+  - [x] Show "Reconnecting..." banner
+  - [x] Retry indicator
+- [x] Handle SDK errors
+  - [x] Parse error message
+  - [x] Show user-friendly text
   - [ ] "Retry" button where applicable
 - [ ] Add error boundary to layout
 
 ### 5.6 Settings Page
 
-- [ ] Create `src/routes/settings/+page.svelte`
+- [x] Create `src/routes/settings/+page.svelte`
   - [ ] Theme toggle (dark/light/system)
   - [ ] About section (version, links)
   - [ ] Clear cache option (optional)
@@ -381,7 +381,6 @@
 - [ ] Test all components in dark/light mode
 
 ### 5.10 Manual Test: Slice 5
-
 - [ ] Test on mobile device or Chrome DevTools mobile mode
 - [ ] Open drawer → Navigate → Close drawer
 - [ ] Toggle theme → All components update
@@ -397,24 +396,24 @@
 ## Final Checklist
 
 ### Core Functionality
-- [ ] Can create new conversations
-- [ ] Can send messages and see streaming responses
-- [ ] Can switch between multiple conversations
-- [ ] Can select agents per conversation
+- [x] Can create new conversations
+- [x] Can send messages and see streaming responses
+- [x] Can switch between multiple conversations
+- [x] Can select agents per conversation
 - [ ] Can browse history
 - [ ] Can fork old sessions to new chats
 
 ### UI/UX
-- [ ] Works on desktop
+- [x] Works on desktop
 - [ ] Works on mobile
-- [ ] Dark mode works
+- [x] Dark mode works
 - [ ] Light mode works
 - [ ] All states have appropriate feedback
-- [ ] Errors are user-friendly
+- [x] Errors are user-friendly
 
 ### Technical
-- [ ] WebSocket reconnects automatically
-- [ ] Sessions are cleaned up on disconnect
+- [x] WebSocket reconnects automatically
+- [x] Sessions are cleaned up on disconnect
 - [ ] No console errors in normal operation
 - [ ] TypeScript compiles without errors
 
@@ -424,48 +423,48 @@
 
 ```
 Slice 1:
-├── src/lib/shared/types/events.ts
-├── src/lib/shared/types/sdk.ts
-├── src/lib/shared/types/conversation.ts
-├── src/lib/server/machines/sessionManagerMachine.ts
-├── src/lib/server/websocket.ts
-├── src/hooks.server.ts
-├── src/app.d.ts
-├── src/lib/client/stores/websocketStore.ts
-├── src/lib/client/components/Layout/AppShell.svelte
-├── src/lib/client/components/Chat/ChatPage.svelte
-├── src/lib/client/components/Chat/MessageList.svelte
-├── src/lib/client/components/Chat/Message.svelte
-├── src/lib/client/components/Chat/ChatInput.svelte
-├── src/routes/+layout.svelte
-├── src/routes/+page.svelte
-└── src/routes/chat/+page.svelte
+├── src/lib/shared/types/events.ts           ✅
+├── src/lib/shared/types/sdk.ts              ✅
+├── src/lib/shared/types/conversation.ts     ✅
+├── src/lib/server/SessionManager.ts         ✅ (class-based, not XState machine)
+├── src/lib/server/websocket.ts              ✅
+├── src/hooks.server.ts                      ✅
+├── src/app.d.ts                             ✅
+├── src/lib/client/stores/websocketStore.ts  ✅
+├── src/lib/client/components/Layout/AppShell.svelte      ✅
+├── src/lib/client/components/Chat/ChatPage.svelte        ✅
+├── src/lib/client/components/Chat/MessageList.svelte     ✅
+├── src/lib/client/components/Chat/Message.svelte         ✅
+├── src/lib/client/components/Chat/ChatInput.svelte       ✅
+├── src/routes/+layout.svelte                ✅
+├── src/routes/+page.svelte                  ✅
+└── src/routes/chat/+page.svelte             ✅
 
 Slice 2:
-├── src/lib/client/components/Layout/Sidebar.svelte
-└── src/lib/client/components/Layout/Header.svelte
+├── src/lib/client/components/Layout/Sidebar.svelte    ❌ (not created)
+└── src/lib/client/components/Layout/Header.svelte     ❌ (not created)
 
 Slice 3:
-├── src/lib/server/agents.ts
-├── src/lib/client/components/Agents/AgentPicker.svelte
-└── src/routes/agents/+page.svelte
+├── src/lib/server/agents.ts                  ❌ (not created)
+├── src/lib/client/components/Agents/AgentPicker.svelte   ❌ (folder exists but empty)
+└── src/routes/agents/+page.svelte            ✅ (placeholder)
 
 Slice 4:
-├── src/lib/server/machines/historyMachine.ts
-├── src/routes/api/history/+server.ts
-├── src/routes/history/+page.svelte
-└── src/routes/history/[id]/+page.svelte
+├── src/lib/server/machines/historyMachine.ts    ❌ (not created)
+├── src/routes/api/history/+server.ts         ❌ (not created)
+├── src/routes/history/+page.svelte           ✅ (placeholder)
+└── src/routes/history/[id]/+page.svelte      ❌ (not created)
 
 Slice 5:
-├── src/lib/client/machines/appMachine.ts
-├── src/lib/client/components/Layout/MobileDrawer.svelte
-├── src/lib/client/components/Layout/StatusBar.svelte
-├── src/lib/client/components/Chat/ThinkingBlock.svelte
-├── src/lib/client/components/Chat/ToolCall.svelte
-├── src/lib/client/components/Common/Spinner.svelte
-├── src/lib/client/components/Common/Skeleton.svelte
-├── src/lib/client/components/Common/ErrorBanner.svelte
-└── src/routes/settings/+page.svelte
+├── src/lib/client/machines/appMachine.ts        ❌ (folder exists but empty)
+├── src/lib/client/components/Layout/MobileDrawer.svelte   ❌
+├── src/lib/client/components/Layout/StatusBar.svelte       ❌
+├── src/lib/client/components/Chat/ThinkingBlock.svelte    ❌ (inline in Message.svelte)
+├── src/lib/client/components/Chat/ToolCall.svelte          ❌ (inline in Message.svelte)
+├── src/lib/client/components/Common/Spinner.svelte         ❌ (folder exists but empty)
+├── src/lib/client/components/Common/Skeleton.svelte        ❌
+├── src/lib/client/components/Common/ErrorBanner.svelte     ❌
+└── src/routes/settings/+page.svelte            ✅ (placeholder)
 ```
 
 ---

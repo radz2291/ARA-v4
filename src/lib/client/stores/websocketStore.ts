@@ -172,12 +172,9 @@ function createWebSocketStore() {
   }
   
   function handleSdkEvent(conversationId: string, event: any) {
-    console.log('[Store] SDK Event:', event.type);
-    
     update(s => {
       const convIndex = s.conversations.findIndex(c => c.id === conversationId);
       if (convIndex === -1) {
-        console.warn('[Store] Conversation not found:', conversationId);
         return s;
       }
       
@@ -191,7 +188,6 @@ function createWebSocketStore() {
           // Create new assistant message
           newMessages = [...newMessages, createAssistantMessage()];
           newIsStreaming = true;
-          console.log('[Store] Message started');
           break;
           
         case 'message_update':
@@ -284,7 +280,6 @@ function createWebSocketStore() {
               newTitle = firstUserMsg.content.slice(0, 50) + (firstUserMsg.content.length > 50 ? '...' : '');
             }
           }
-          console.log('[Store] Agent ended');
           break;
           
         case 'auto_retry_start':
