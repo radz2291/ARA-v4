@@ -166,23 +166,23 @@
 
 ### 2.4 Client: Components
 
-- [ ] Create `src/lib/client/components/Layout/Sidebar.svelte`
-  - [ ] "New Chat" button
-  - [ ] Conversation list (clickable)
-  - [ ] Active conversation highlight
-  - [ ] Bottom navigation links
-- [ ] Update `AppShell.svelte` to include Sidebar
+- [x] Create `src/lib/client/components/Layout/Sidebar.svelte`
+  - [x] "New Chat" button
+  - [x] Conversation list (clickable)
+  - [x] Active conversation highlight
+  - [x] Bottom navigation links
+- [x] Update `AppShell.svelte` to include Sidebar
 - [ ] Create `src/lib/client/components/Layout/Header.svelte`
   - [ ] App title
   - [ ] Mobile menu button (placeholder)
 
 ### 2.5 Manual Test: Slice 2
 
-- [ ] Create new chat → Appears in sidebar
-- [ ] Send message in "Chat A"
-- [ ] Click "New Chat" → New conversation created
-- [ ] Send message in "Chat B"
-- [ ] Click "Chat A" in sidebar → Switches, history preserved
+- [x] Create new chat → Appears in sidebar
+- [x] Send message in "Chat A"
+- [x] Click "New Chat" → New conversation created
+- [x] Send message in "Chat B"
+- [x] Click "Chat A" in sidebar → Switches, history preserved
 - [ ] Close browser tab
 - [ ] Reopen → WebSocket reconnects
 - [ ] Conversations still listed (server-side state)
@@ -312,20 +312,21 @@
 
 ### 5.2 Thinking Block Display
 
-- [ ] Create `src/lib/client/components/Chat/ThinkingBlock.svelte`
-  - [ ] Collapsible container
-  - [ ] "Thinking..." header
-  - [ ] Streaming thinking text
-  - [ ] Collapse/expand toggle
+- [x] Create `src/lib/client/components/Chat/ReasoningSection.svelte`
+  - [x] Collapsible container
+  - [x] "Thinking..." header
+  - [x] Streaming thinking text
+  - [x] Collapse/expand toggle
 - [x] Integrate into `Message.svelte` (inline collapsible)
 
 ### 5.3 Tool Call Display
 
-- [ ] Create `src/lib/client/components/Chat/ToolCall.svelte`
-  - [ ] Tool name and status icon
-  - [ ] Spinner while running
-  - [ ] Collapsible result
-  - [ ] Error styling for failed tools
+- [x] Create `src/lib/client/components/Chat/ToolCall.svelte`
+  - [x] Tool name and status icon
+  - [x] Spinner while running
+  - [x] Collapsible result
+  - [x] Error styling for failed tools
+- [x] Create `src/lib/client/components/Chat/ToolCallList.svelte`
 - [x] Integrate into `Message.svelte` (inline display)
 
 ### 5.4 Loading & Empty States
@@ -408,7 +409,7 @@
 - [ ] Works on mobile
 - [x] Dark mode works
 - [ ] Light mode works
-- [ ] All states have appropriate feedback
+- [x] All states have appropriate feedback
 - [x] Errors are user-friendly
 
 ### Technical
@@ -449,7 +450,7 @@ Slice 1:
 └── src/routes/chat/+page.svelte             ✅
 
 Slice 2:
-├── src/lib/client/components/Layout/Sidebar.svelte    ❌ (not created)
+├── src/lib/client/components/Layout/Sidebar.svelte    ✅
 └── src/lib/client/components/Layout/Header.svelte     ❌ (not created)
 
 Slice 3:
@@ -464,11 +465,13 @@ Slice 4:
 └── src/routes/history/[id]/+page.svelte      ❌ (not created)
 
 Slice 5:
-├── src/lib/client/machines/appMachine.ts        ❌ (folder exists but empty)
+├── src/lib/client/machines/appMachine.ts        ✅
 ├── src/lib/client/components/Layout/MobileDrawer.svelte   ❌
 ├── src/lib/client/components/Layout/StatusBar.svelte       ❌
-├── src/lib/client/components/Chat/ThinkingBlock.svelte    ❌ (inline in Message.svelte)
-├── src/lib/client/components/Chat/ToolCall.svelte          ❌ (inline in Message.svelte)
+├── src/lib/client/components/Chat/ReasoningSection.svelte  ✅
+├── src/lib/client/components/Chat/ToolCall.svelte          ✅
+├── src/lib/client/components/Chat/ToolCallList.svelte      ✅
+├── src/lib/client/components/Chat/MarkdownContent.svelte   ✅
 ├── src/lib/client/components/Common/Spinner.svelte         ❌ (folder exists but empty)
 ├── src/lib/client/components/Common/Skeleton.svelte        ❌
 ├── src/lib/client/components/Common/ErrorBanner.svelte     ❌
