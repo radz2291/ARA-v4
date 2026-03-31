@@ -185,9 +185,24 @@ function createWebSocketStore() {
       
       switch (event.type) {
         case 'message_start':
-          // Create new assistant message
-          newMessages = [...newMessages, createAssistantMessage()];
-          newIsStreaming = true;
+          // Find any existing streaming assistant message
+          const existingStreamingIndex = newMessages.findIndex(
+            m => m.role === 'assistant' && (m as AssistantMessage).isStreaming
+          );
+          
+          if (existingStreamingIndex !== -1) {
+            // Update existing streaming message instead of creating new one
+            const existingMsg = newMessages[existingStreamingIndex] as AssistantMessage;
+            newMessages[existingStreamingIndex] = {
+              ...existingMsg,
+              content: '',
+              thinking: '',
+            };
+          } else {
+            // Create new assistant message only if no streaming assistant exists
+            newMessages = [...newMessages, createAssistantMessage()];
+            newIsStreaming = true;
+          }
           break;
           
         case 'message_update':
