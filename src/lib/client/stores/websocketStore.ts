@@ -190,19 +190,12 @@ function createWebSocketStore() {
             m => m.role === 'assistant' && (m as AssistantMessage).isStreaming
           );
           
-          if (existingStreamingIndex !== -1) {
-            // Update existing streaming message instead of creating new one
-            const existingMsg = newMessages[existingStreamingIndex] as AssistantMessage;
-            newMessages[existingStreamingIndex] = {
-              ...existingMsg,
-              content: '',
-              thinking: '',
-            };
-          } else {
-            // Create new assistant message only if no streaming assistant exists
+          if (existingStreamingIndex === -1) {
+            // No existing streaming assistant, create new one
             newMessages = [...newMessages, createAssistantMessage()];
             newIsStreaming = true;
           }
+          // If streaming assistant already exists, do nothing (don't create duplicate)
           break;
           
         case 'message_update':

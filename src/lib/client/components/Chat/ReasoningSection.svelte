@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  
   interface Props {
     reasoning: string;
     isStreaming?: boolean;
@@ -7,6 +9,20 @@
   let { reasoning, isStreaming = false }: Props = $props();
   
   let isExpanded = $state(true);
+  let wasStreaming = $state(false);
+  
+  // Auto-expand when stream starts; auto-collapse only when stream ends
+  $effect(() => {
+    if (isStreaming && !wasStreaming) {
+      // Stream just started - expand to show thinking
+      isExpanded = true;
+      wasStreaming = true;
+    } else if (!isStreaming && wasStreaming) {
+      // Stream just ended - collapse (reasoning is now complete)
+      isExpanded = false;
+      wasStreaming = false;
+    }
+  });
   
   function toggle() {
     isExpanded = !isExpanded;

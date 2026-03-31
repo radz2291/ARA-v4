@@ -30,11 +30,7 @@
     <!-- Messages Area -->
     <div class="flex-1 overflow-y-auto">
       <MessageList messages={$activeConversation.messages} />
-      
-      <!-- Show typing indicator when streaming -->
-      {#if $activeConversation.isStreaming}
-        <TypingIndicator />
-      {/if}
+      <!-- Note: Typing indicator is handled inside Message.svelte when streaming -->
     </div>
     
     <!-- Input Area -->
