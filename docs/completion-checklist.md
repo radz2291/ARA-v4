@@ -56,7 +56,7 @@
 
 ### 1.3 Server: SessionManagerMachine
 
-- [x] ~~Create `src/lib/server/machines/sessionManagerMachine.ts`~~ → **NOTE: Using `src/lib/server/SessionManager.ts` class-based approach instead**
+- [x] Create `src/lib/server/machines/sessionManagerMachine.ts`
   - [x] Define `SessionManagerContext` interface
   - [x] Define `SessionManagerEvent` union type
   - [x] Implement `registerClient` action
@@ -76,12 +76,12 @@
 ### 1.5 Server: SvelteKit Integration
 
 - [x] Create `src/hooks.server.ts`
-  - [x] ~~Initialize `sessionManagerMachine` actor on startup~~ → **NOTE: Using singleton SessionManagerClass instead**
+  - [x] Initialize `SessionManagerMachine` actor on startup
   - [x] Create WebSocketServer on port 8080
   - [x] Localhost-only security check
-  - [ ] ~~Pass `sessionManager` to `event.locals`~~
-- [ ] ~~Create `src/app.d.ts`~~
-  - [ ] ~~Add `sessionManager` to `App.Locals`~~
+  - [x] Session manager accessible via websocket module
+- [x] Create `src/app.d.ts`
+  - [x] App type declarations
 
 ### 1.6 Client: WebSocket Store
 
@@ -426,11 +426,19 @@ Slice 1:
 ├── src/lib/shared/types/events.ts           ✅
 ├── src/lib/shared/types/sdk.ts              ✅
 ├── src/lib/shared/types/conversation.ts     ✅
-├── src/lib/server/SessionManager.ts         ✅ (class-based, not XState machine)
+├── src/lib/server/machines/sessionManagerMachine.ts  ✅ (XState)
+├── src/lib/server/machines/connectionMachine.ts      ✅ (XState)
+├── src/lib/server/machines/historyMachine.ts         ✅ (XState)
+├── src/lib/server/machines/index.ts         ✅
 ├── src/lib/server/websocket.ts              ✅
 ├── src/hooks.server.ts                      ✅
 ├── src/app.d.ts                             ✅
 ├── src/lib/client/stores/websocketStore.ts  ✅
+├── src/lib/client/stores/appStore.ts        ✅ (XState actors)
+├── src/lib/client/machines/appMachine.ts    ✅ (XState)
+├── src/lib/client/machines/chatMachine.ts   ✅ (XState)
+├── src/lib/client/machines/sidebarMachine.ts ✅ (XState)
+├── src/lib/client/machines/index.ts         ✅
 ├── src/lib/client/components/Layout/AppShell.svelte      ✅
 ├── src/lib/client/components/Chat/ChatPage.svelte        ✅
 ├── src/lib/client/components/Chat/MessageList.svelte     ✅

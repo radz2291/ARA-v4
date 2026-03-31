@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { wsStore, connected, connecting, error } from '$lib/client/stores/websocketStore';
+  import { appStore, sidebarOpen, theme, appInitialized } from '$lib/client/stores/appStore';
   import type { Snippet } from 'svelte';
   
   interface Props {
@@ -9,10 +10,31 @@
   
   let { children }: Props = $props();
   
-  // Connect WebSocket on mount
+  // Initialize XState machines and WebSocket on mount
   onMount(() => {
+    // Start the XState machines
+    appStore.start();
+    
+    // Connect WebSocket
     wsStore.connect();
-    return () => wsStore.disconnect();
+    
+    return () => {
+      wsStore.disconnect();
+      appStore.stop();
+    };
+  });
+  
+  // Apply theme when it changes
+  $effect(() => {
+    if ($theme) {
+      const root = document.documentElement;
+      if ($theme === 'system') {
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        root.classList.toggle('dark', prefersDark);
+      } else {
+        root.classList.toggle('dark', $theme === 'dark');
+      }
+    }
   });
 </script>
 

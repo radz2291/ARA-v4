@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { wsStore, activeConversation } from '$lib/client/stores/websocketStore';
+  import { wsStore, activeConversation, connected } from '$lib/client/stores/websocketStore';
+  import { chatStore, isStreaming } from '$lib/client/stores/appStore';
   import MessageList from '$lib/client/components/Chat/MessageList.svelte';
   import ChatInput from '$lib/client/components/Chat/ChatInput.svelte';
   import TypingIndicator from '$lib/client/components/Chat/TypingIndicator.svelte';
@@ -7,6 +8,15 @@
   function handleNewChat() {
     wsStore.createConversation();
   }
+  
+  // Sync streaming state with chat machine
+  $effect(() => {
+    if ($activeConversation?.isStreaming && !$isStreaming) {
+      chatStore.streamingStart();
+    } else if (!$activeConversation?.isStreaming && $isStreaming) {
+      chatStore.streamingEnd();
+    }
+  });
   
   // Debug: log active conversation
   $effect(() => {
@@ -32,8 +42,8 @@
       conversationId={$activeConversation.id}
       disabled={$activeConversation.isStreaming}
     />
-  {:else}
-    <!-- Empty State -->
+  {:else if $connected}
+    <!-- Empty State - Connected but no conversation -->
     <div class="flex-1 flex items-center justify-center">
       <div class="text-center max-w-md px-4">
         <div class="w-16 h-16 bg-ara-600/20 rounded-2xl flex items-center justify-center mx-auto mb-6">
@@ -53,6 +63,14 @@
         >
           + New Chat
         </button>
+      </div>
+    </div>
+  {:else}
+    <!-- Connecting State -->
+    <div class="flex-1 flex items-center justify-center">
+      <div class="text-center">
+        <div class="w-12 h-12 border-4 border-ara-400 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+        <p class="text-gray-400">Connecting to server...</p>
       </div>
     </div>
   {/if}

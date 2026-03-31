@@ -1,12 +1,12 @@
 /**
  * Server Hooks
  * 
- * Initializes WebSocket server on startup.
+ * Initializes WebSocket server and XState machines on startup.
  */
 
 import type { Handle } from '@sveltejs/kit';
 import { WebSocketServer, WebSocket as WSWebSocket } from 'ws';
-import { handleWebSocket } from '$lib/server/websocket';
+import { handleWebSocket, shutdown } from '$lib/server/websocket';
 
 // Global WebSocket server instance
 let wss: WebSocketServer | null = null;
@@ -47,6 +47,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     
     console.log('[Server] WebSocket server started on port 8080');
     console.log('[Server] HTTP server running on port 3000');
+    console.log('[Server] Using XState SessionManagerMachine');
   }
   
   return resolve(event);
@@ -54,7 +55,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 // Cleanup on shutdown
 process.on('SIGTERM', () => {
-  console.log('[Server] Shutting down...');
+  console.log('[Server] Shutting down (SIGTERM)...');
+  shutdown();
   wss?.close(() => {
     console.log('[Server] WebSocket server closed');
     process.exit(0);
@@ -62,7 +64,8 @@ process.on('SIGTERM', () => {
 });
 
 process.on('SIGINT', () => {
-  console.log('[Server] Shutting down...');
+  console.log('[Server] Shutting down (SIGINT)...');
+  shutdown();
   wss?.close(() => {
     console.log('[Server] WebSocket server closed');
     process.exit(0);
