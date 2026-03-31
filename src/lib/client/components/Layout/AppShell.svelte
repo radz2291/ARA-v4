@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { wsStore, connected, connecting, error } from '$lib/client/stores/websocketStore';
-  import { appStore } from '$lib/client/stores/appStore';
+  import { initializeMachines, cleanupMachines } from '$lib/client/stores/appStore';
   import Sidebar from './Sidebar.svelte';
   import type { Snippet } from 'svelte';
   
@@ -12,12 +12,12 @@
   let { children }: Props = $props();
   
   onMount(() => {
-    appStore.start();
+    initializeMachines();
     wsStore.connect();
     
     return () => {
       wsStore.disconnect();
-      appStore.stop();
+      cleanupMachines();
     };
   });
 </script>
