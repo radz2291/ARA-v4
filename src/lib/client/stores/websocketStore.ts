@@ -123,6 +123,10 @@ function createWebSocketStore() {
         handleSdkEvent(msg.conversationId, msg.event);
         break;
         
+      case 'CONVERSATIONS_LIST':
+        handleConversationsList(msg.conversations);
+        break;
+        
       case 'HISTORY_LOADED':
         update(s => ({ ...s, sessions: msg.sessions }));
         break;
@@ -158,6 +162,39 @@ function createWebSocketStore() {
     console.log(`[Store] Conversation created: ${summary.id}`);
   }
   
+  function handleConversationsList(summaries: ConversationSummary[]) {
+    update(s => {
+      // Build conversations from server data, preserving any we already have
+      const existingMap = new Map(s.conversations.map(c => [c.id, c]));
+      const restored: Conversation[] = [];
+      
+      for (const summary of summaries) {
+        const existing = existingMap.get(summary.id);
+        if (existing) {
+          // We already have this one (e.g. just created), keep it
+          restored.push(existing);
+        } else {
+          // Restore from server
+          restored.push({
+            id: summary.id,
+            title: summary.title,
+            messages: [],
+            agent: summary.agent || null,
+            isStreaming: false,
+            createdAt: new Date(summary.createdAt),
+            updatedAt: new Date(),
+          });
+        }
+      }
+      
+      // Set active to the most recently updated conversation if we don't have one
+      const activeId = s.activeConversationId || (restored.length > 0 ? restored[restored.length - 1].id : null);
+      
+      console.log(`[Store] Restored ${restored.length} conversations from server`);
+      return { ...s, conversations: restored, activeConversationId: activeId };
+    });
+  }
+
   function handleConversationDisposed(id: string) {
     update(s => {
       const newConversations = s.conversations.filter(c => c.id !== id);

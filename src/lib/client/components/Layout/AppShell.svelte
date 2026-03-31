@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { wsStore, connected, connecting, error } from '$lib/client/stores/websocketStore';
+  import { wsStore, error } from '$lib/client/stores/websocketStore';
   import { initializeMachines, cleanupMachines } from '$lib/client/stores/appStore';
   import Sidebar from './Sidebar.svelte';
+  import Header from './Header.svelte';
   import type { Snippet } from 'svelte';
   
   interface Props {
@@ -11,47 +12,59 @@
   
   let { children }: Props = $props();
   
+  let isMobile = $state(false);
+  let mobileDrawerOpen = $state(false);
+  
+  function checkMobile() {
+    isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+  }
+  
   onMount(() => {
     initializeMachines();
     wsStore.connect();
     
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    
     return () => {
       wsStore.disconnect();
       cleanupMachines();
+      window.removeEventListener('resize', checkMobile);
     };
   });
 </script>
 
 <div class="flex h-screen bg-gray-950 text-gray-100">
-  <!-- Sidebar -->
-  <Sidebar />
+  <!-- Sidebar: always visible on desktop, hidden on mobile -->
+  {#if !isMobile}
+    <Sidebar />
+  {/if}
   
   <!-- Main Content -->
-  <main class="flex-1 flex flex-col min-w-0 md:ml-64">
-    <!-- Header -->
-    <header class="h-14 border-b border-gray-700 flex items-center justify-between px-6 bg-gray-900/50 shrink-0">
-      <h1 class="text-lg font-semibold text-white">ARA</h1>
-      
-      <!-- Connection Status -->
-      <div class="flex items-center gap-2">
-        {#if $connecting}
-          <div class="w-2 h-2 rounded-full bg-yellow-400 animate-pulse"></div>
-          <span class="text-xs text-yellow-400">Connecting...</span>
-        {:else if $connected}
-          <div class="w-2 h-2 rounded-full bg-green-400"></div>
-          <span class="text-xs text-green-400">Connected</span>
-        {:else}
-          <div class="w-2 h-2 rounded-full bg-red-400"></div>
-          <span class="text-xs text-red-400">Disconnected</span>
-        {/if}
-      </div>
-    </header>
+  <main class="flex-1 flex flex-col min-w-0 {isMobile ? '' : 'md:ml-64'}">
+    <Header 
+      onMenuClick={() => mobileDrawerOpen = true}
+      {isMobile}
+    />
     
-    <!-- Page Content -->
     <div class="flex-1 overflow-hidden">
       {@render children()}
     </div>
   </main>
+  
+  <!-- Mobile Drawer -->
+  {#if isMobile && mobileDrawerOpen}
+    <!-- Backdrop -->
+    <div 
+      class="fixed inset-0 bg-black/50 z-40"
+      onclick={() => mobileDrawerOpen = false}
+      role="presentation"
+    ></div>
+    <!-- Drawer -->
+    <div class="fixed inset-y-0 left-0 z-50 transform transition-transform duration-300">
+      <Sidebar onClose={() => mobileDrawerOpen = false} />
+    </div>
+  {/if}
 </div>
 
 <!-- Error Toast -->

@@ -3,6 +3,12 @@
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
   
+  interface Props {
+    onClose?: () => void;
+  }
+  
+  let { onClose }: Props = $props();
+  
   let currentPath = $derived($page?.url?.pathname || '/');
   
   function handleNewChat() {
@@ -10,6 +16,7 @@
     if (currentPath !== '/chat') {
       goto('/chat');
     }
+    onClose?.();
   }
   
   function handleSelect(id: string) {
@@ -17,6 +24,7 @@
     if (currentPath !== '/chat') {
       goto('/chat');
     }
+    onClose?.();
   }
   
   function handleDelete(e: Event, convId: string) {

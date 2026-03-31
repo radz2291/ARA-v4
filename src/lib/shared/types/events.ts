@@ -109,6 +109,11 @@ export interface HistoryLoadedMessage {
   sessions: SessionInfo[];
 }
 
+export interface ConversationsListMessage {
+  type: 'CONVERSATIONS_LIST';
+  conversations: ConversationSummary[];
+}
+
 export interface ErrorMessage {
   type: 'ERROR';
   message: string;
@@ -119,6 +124,7 @@ export interface ErrorMessage {
 export type ServerMessage =
   | ConversationCreatedMessage
   | ConversationDisposedMessage
+  | ConversationsListMessage
   | SdkEventMessage
   | HistoryLoadedMessage
   | ErrorMessage;

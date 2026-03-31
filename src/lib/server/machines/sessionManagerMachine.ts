@@ -125,6 +125,26 @@ export const sessionManagerMachine = setup({
               activeConversationId: null,
             });
             console.log(`[SessionManager] Client connected: ${event.clientId}`);
+
+            // Send existing conversations to the newly connected client
+            if (context.conversations.size > 0) {
+              const summaries: ConversationSummary[] = [];
+              context.conversations.forEach(conv => {
+                conv.clientIds.add(event.clientId);
+                summaries.push({
+                  id: conv.id,
+                  title: conv.title,
+                  createdAt: conv.createdAt.toISOString(),
+                  agent: conv.agent || undefined,
+                });
+              });
+              sendToClient(newClients.get(event.clientId)!, {
+                type: 'CONVERSATIONS_LIST',
+                conversations: summaries,
+              });
+              console.log(`[SessionManager] Sent ${summaries.length} existing conversations to client ${event.clientId}`);
+            }
+
             return { ...context, clients: newClients };
           })],
         },

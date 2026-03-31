@@ -172,9 +172,9 @@
   - [x] Active conversation highlight
   - [x] Bottom navigation links
 - [x] Update `AppShell.svelte` to include Sidebar
-- [ ] Create `src/lib/client/components/Layout/Header.svelte`
-  - [ ] App title
-  - [ ] Mobile menu button (placeholder)
+- [x] Create `src/lib/client/components/Layout/Header.svelte`
+  - [x] App title
+  - [x] Mobile menu button (placeholder)
 
 ### 2.5 Manual Test: Slice 2
 
@@ -183,9 +183,9 @@
 - [x] Click "New Chat" → New conversation created
 - [x] Send message in "Chat B"
 - [x] Click "Chat A" in sidebar → Switches, history preserved
-- [ ] Close browser tab
-- [ ] Reopen → WebSocket reconnects
-- [ ] Conversations still listed (server-side state)
+- [x] Close browser tab
+- [x] Reopen → WebSocket reconnects
+- [x] Conversations still listed (server-side state)
 
 ---
 
@@ -451,7 +451,7 @@ Slice 1:
 
 Slice 2:
 ├── src/lib/client/components/Layout/Sidebar.svelte    ✅
-└── src/lib/client/components/Layout/Header.svelte     ❌ (not created)
+└── src/lib/client/components/Layout/Header.svelte     ✅
 
 Slice 3:
 ├── src/lib/server/agents.ts                  ❌ (not created)
