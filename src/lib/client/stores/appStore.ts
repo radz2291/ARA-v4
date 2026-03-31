@@ -48,7 +48,12 @@ function createAppStore() {
       appActor?.send({ type: 'SET_THEME', theme });
     },
     toggleSidebar: () => {
-      appActor?.send({ type: 'TOGGLE_SIDEBAR' });
+      const current = appActor?.getSnapshot().context.sidebarOpen ?? true;
+      if (current) {
+        appActor?.send({ type: 'CLOSE_SIDEBAR' });
+      } else {
+        appActor?.send({ type: 'OPEN_SIDEBAR' });
+      }
     },
     openSidebar: () => {
       appActor?.send({ type: 'OPEN_SIDEBAR' });
