@@ -1,12 +1,12 @@
 /**
  * WebSocket Handler
- * 
+ *
  * Handles WebSocket connections and routes messages to the SessionManagerMachine.
  */
 
 import type { WebSocket } from 'ws';
 import { createActor, type ActorRefFrom } from 'xstate';
-import { sessionManagerMachine } from './machines/sessionManagerMachine';
+import { sessionManagerMachine, type Conversation, type Client } from './machines/sessionManagerMachine';
 import { historyMachine, type SessionInfoLocal } from './machines/historyMachine';
 import type { ClientMessage } from '$lib/shared/types';
 import { discoverAgents } from './agents';
@@ -29,7 +29,6 @@ export function getSessionManager(): ActorRefFrom<typeof sessionManagerMachine> 
 
 /**
  * Get or create the history actor.
- * Subscribes to state changes and sends results back to requesting client.
  */
 function getHistoryActor(): ActorRefFrom<typeof historyMachine> {
   if (!historyActor) {
@@ -46,14 +45,14 @@ function getHistoryActor(): ActorRefFrom<typeof historyMachine> {
 export function handleWebSocket(ws: WebSocket) {
   const sessionManager = getSessionManager();
   const clientId = crypto.randomUUID();
-  
+
   // Register client with the machine
   sessionManager.send({
     type: 'CLIENT_CONNECTED',
     clientId,
     ws,
   });
-  
+
   // Handle incoming messages
   ws.on('message', (data: Buffer) => {
     try {
@@ -61,13 +60,15 @@ export function handleWebSocket(ws: WebSocket) {
       routeMessage(clientId, msg, sessionManager);
     } catch (err) {
       console.error('[WebSocket] Failed to parse message:', err);
-      ws.send(JSON.stringify({
-        type: 'ERROR',
-        message: 'Invalid message format',
-      }));
+      ws.send(
+        JSON.stringify({
+          type: 'ERROR',
+          message: 'Invalid message format',
+        }),
+      );
     }
   });
-  
+
   // Handle disconnect
   ws.on('close', () => {
     sessionManager.send({
@@ -75,7 +76,7 @@ export function handleWebSocket(ws: WebSocket) {
       clientId,
     });
   });
-  
+
   // Handle errors
   ws.on('error', (error) => {
     console.error(`[WebSocket] Error for client ${clientId}:`, error);
@@ -92,7 +93,7 @@ export function handleWebSocket(ws: WebSocket) {
 function routeMessage(
   clientId: string,
   msg: ClientMessage,
-  sessionManager: ActorRefFrom<typeof sessionManagerMachine>
+  sessionManager: ActorRefFrom<typeof sessionManagerMachine>,
 ) {
   switch (msg.type) {
     case 'CREATE_CONVERSATION':
@@ -102,7 +103,7 @@ function routeMessage(
         agent: msg.agent,
       });
       break;
-      
+
     case 'SEND_MESSAGE':
       sessionManager.send({
         type: 'SEND_MESSAGE',
@@ -111,14 +112,14 @@ function routeMessage(
         images: msg.images,
       });
       break;
-      
+
     case 'ABORT':
       sessionManager.send({
         type: 'ABORT',
         conversationId: msg.conversationId,
       });
       break;
-      
+
     case 'SWITCH_CONVERSATION':
       sessionManager.send({
         type: 'SWITCH_CONVERSATION',
@@ -126,14 +127,14 @@ function routeMessage(
         clientId,
       });
       break;
-      
+
     case 'DISPOSE_CONVERSATION':
       sessionManager.send({
         type: 'DISPOSE_CONVERSATION',
         conversationId: msg.conversationId,
       });
       break;
-      
+
     case 'SET_AGENT':
       sessionManager.send({
         type: 'SET_AGENT',
@@ -141,15 +142,15 @@ function routeMessage(
         agent: msg.agent,
       });
       break;
-      
+
     case 'LIST_AGENTS':
       handleListAgents(clientId, sessionManager);
       break;
-      
+
     case 'LOAD_HISTORY':
       handleLoadHistory(clientId, sessionManager);
       break;
-      
+
     case 'FORK_SESSION':
       console.log('[WebSocket] FORK_SESSION not yet implemented');
       break;
@@ -161,88 +162,79 @@ function routeMessage(
  */
 function handleListAgents(
   clientId: string,
-  sessionManager: ActorRefFrom<typeof sessionManagerMachine>
+  sessionManager: ActorRefFrom<typeof sessionManagerMachine>,
 ) {
   const agents = discoverAgents(process.cwd());
-  
-  // Get the client's WebSocket from the machine context
+
   const snapshot = sessionManager.getSnapshot();
   const client = snapshot.context.clients.get(clientId);
-  
+
   if (client && client.ws.readyState === 1) {
-    client.ws.send(JSON.stringify({
-      type: 'AGENTS_LIST',
-      agents: agents.map(a => ({
-        name: a.name,
-        category: a.category,
-        description: a.description,
-        source: a.source,
-      })),
-    }));
+    client.ws.send(
+      JSON.stringify({
+        type: 'AGENTS_LIST',
+        agents: agents.map((a) => ({
+          name: a.name,
+          category: a.category,
+          description: a.description,
+          source: a.source,
+        })),
+      }),
+    );
   }
 }
 
 /**
- * Handle LOAD_HISTORY: load session history via historyMachine and send back.
+ * Handle LOAD_HISTORY: load session history via historyMachine.
+ *
+ * Uses a correlation pattern to avoid the subscribe-then-check race condition.
+ * A fresh actor is used per request so subscriptions don't collide.
  */
 function handleLoadHistory(
   clientId: string,
-  sessionManager: ActorRefFrom<typeof sessionManagerMachine>
+  sessionManager: ActorRefFrom<typeof sessionManagerMachine>,
 ) {
-  const actor = getHistoryActor();
   const snapshot = sessionManager.getSnapshot();
   const client = snapshot.context.clients.get(clientId);
-  
   if (!client || client.ws.readyState !== 1) return;
-  
-  // Subscribe to one response, then unsubscribe
-  const subscription = actor.subscribe((state) => {
-    if (state.matches('loaded') && state.context.sessions.length >= 0) {
-      subscription.unsubscribe();
-      client.ws.send(JSON.stringify({
-        type: 'HISTORY_LOADED',
-        sessions: state.context.sessions.map((s: SessionInfoLocal) => ({
-          id: s.id,
-          path: s.path,
-          firstMessage: s.firstMessage,
-          messageCount: s.messageCount,
-          cwd: s.cwd,
-          timestamp: s.timestamp,
-        })),
-      }));
-      console.log(`[WebSocket] Sent ${state.context.sessions.length} history sessions to client ${clientId}`);
+
+  // Create a fresh actor per request — no shared state race conditions
+  const requestActor = createActor(historyMachine);
+
+  requestActor.subscribe((state) => {
+    if (state.matches('loaded')) {
+      client.ws.send(
+        JSON.stringify({
+          type: 'HISTORY_LOADED',
+          sessions: state.context.sessions.map((s: SessionInfoLocal) => ({
+            id: s.id,
+            path: s.path,
+            firstMessage: s.firstMessage,
+            messageCount: s.messageCount,
+            cwd: s.cwd,
+            timestamp: s.timestamp,
+          })),
+        }),
+      );
+      console.log(
+        `[WebSocket] Sent ${state.context.sessions.length} history sessions to client ${clientId}`,
+      );
+      requestActor.stop();
     }
-    
+
     if (state.matches('error')) {
-      subscription.unsubscribe();
-      client.ws.send(JSON.stringify({
-        type: 'ERROR',
-        message: state.context.error ?? 'Failed to load history',
-      }));
+      client.ws.send(
+        JSON.stringify({
+          type: 'ERROR',
+          message: state.context.error ?? 'Failed to load history',
+        }),
+      );
+      requestActor.stop();
     }
   });
-  
-  // If already loaded, send immediately (the subscribe above will fire on next change,
-  // but we may already have data)
-  const current = actor.getSnapshot();
-  if (current.matches('loaded')) {
-    subscription.unsubscribe();
-    client.ws.send(JSON.stringify({
-      type: 'HISTORY_LOADED',
-      sessions: current.context.sessions.map((s: SessionInfoLocal) => ({
-        id: s.id,
-        path: s.path,
-        firstMessage: s.firstMessage,
-        messageCount: s.messageCount,
-        cwd: s.cwd,
-        timestamp: s.timestamp,
-      })),
-    }));
-    return;
-  }
-  
-  // Trigger load
-  actor.send({ type: 'LOAD_SESSIONS' });
+
+  requestActor.start();
+  requestActor.send({ type: 'LOAD_SESSIONS' });
 }
 
 /**

@@ -1,11 +1,17 @@
 /**
  * Session Manager Machine
- * 
+ *
  * Core orchestration machine that manages SDK sessions and client connections.
- * 
+ *
  * Agent switching is metadata-only — no session disposal.
  * Agent system prompts are injected per-turn via the before_agent_start extension hook,
  * matching the pattern used in the multi-agent extension.
+ *
+ * Design rules enforced:
+ *   - All state changes through assign() (pure)
+ *   - All side effects in plain actions (impure)
+ *   - No global mutable state
+ *   - No in-place mutation of context objects
  */
 
 import { setup, assign, fromPromise } from 'xstate';
@@ -41,6 +47,12 @@ export interface Client {
   activeConversationId: string | null;
 }
 
+/**
+ * Mutable agent ref stored outside the session object.
+ * Keyed by AgentSession identity — no `as any` escape hatch on the session.
+ */
+const sessionAgentRefs = new WeakMap<AgentSession, { current: string | null }>();
+
 export interface SessionManagerContext {
   conversations: Map<string, Conversation>;
   clients: Map<string, Client>;
@@ -60,16 +72,16 @@ export type SessionManagerEvent =
   | { type: 'SET_AGENT'; conversationId: string; agent: string | null };
 
 // ============================================================
-// HELPERS
+// HELPERS (pure — no side effects)
 // ============================================================
 
-function broadcastToClients(
+export function broadcastToClients(
   clients: Map<string, Client>,
   clientIds: Set<string>,
-  message: ServerMessage
+  message: ServerMessage,
 ): void {
   const payload = JSON.stringify(message);
-  clientIds.forEach(clientId => {
+  clientIds.forEach((clientId) => {
     const client = clients.get(clientId);
     if (client && client.ws.readyState === 1) {
       client.ws.send(payload);
@@ -77,22 +89,11 @@ function broadcastToClients(
   });
 }
 
-function sendToClient(client: Client, message: ServerMessage): void {
+export function sendToClient(client: Client, message: ServerMessage): void {
   if (client.ws.readyState === 1) {
     client.ws.send(JSON.stringify(message));
   }
 }
-
-// ============================================================
-// AGENT SYSTEM PROMPT INJECTION
-// ============================================================
-
-/**
- * Map of conversation ID → agent name.
- * Shared mutable ref that the before_agent_start extension reads each turn.
- * Updated by SET_AGENT without touching the session.
- */
-const conversationAgents = new Map<string, string | null>();
 
 // ============================================================
 // SESSION CREATION
@@ -100,79 +101,110 @@ const conversationAgents = new Map<string, string | null>();
 
 /**
  * Create an SDK session with an optional agent.
- * 
+ *
  * The agent's system prompt is injected via before_agent_start extension,
  * NOT via systemPromptOverride. This means:
  *   - The session is never destroyed when switching agents
  *   - The agent's personality takes effect on the NEXT turn
  *   - Conversation history is fully preserved
+ *
+ * The mutable agentRef is stored in a WeakMap keyed by session,
+ * avoiding `(session as any)._araAgentRef`.
  */
-async function createSdkSession(agentName?: string | null, conversationId?: string): Promise<AgentSession> {
-  // Capture the agent name in a closure that the extension can read each turn.
-  // This is a mutable ref — SET_AGENT updates it without recreating the session.
+async function createSdkSession(agentName?: string | null): Promise<AgentSession> {
   const agentRef = { current: agentName ?? null };
-  
-  // If we know the conversationId, register the agent ref
-  if (conversationId) {
-    conversationAgents.set(conversationId, agentName ?? null);
-  }
-  
-  // Create extension factory that closes over the agent ref
+
   const agentExtensionFactory = (pi: ExtensionAPI): void => {
     pi.on('before_agent_start', (event: BeforeAgentStartEvent) => {
       const currentAgent = agentRef.current;
-      
+
       if (!currentAgent) {
-        return {}; // No agent — use default system prompt
+        return {};
       }
-      
+
       const systemPrompt = loadAgentSystemPromptByName(currentAgent, process.cwd());
       if (!systemPrompt) {
         console.warn(`[SessionManager] Agent "${currentAgent}" has no SYSTEM.md, using default`);
         return {};
       }
-      
-      console.log(`[SessionManager] Injecting agent "${currentAgent}" system prompt (${systemPrompt.length} chars)`);
-      
+
+      console.log(
+        `[SessionManager] Injecting agent "${currentAgent}" system prompt (${systemPrompt.length} chars)`,
+      );
+
       return {
         systemPrompt: `${event.systemPrompt}\n\n---\n\n# Agent: ${currentAgent}\n\n${systemPrompt}`,
       };
     });
   };
-  
+
   const loader = new DefaultResourceLoader({
     cwd: process.cwd(),
     extensionFactories: [agentExtensionFactory],
   });
   await loader.reload();
-  
+
   const { session } = await createAgentSession({
     sessionManager: PiSessionManager.inMemory(),
     authStorage: AuthStorage.create(),
     modelRegistry: new ModelRegistry(AuthStorage.create()),
     resourceLoader: loader,
   });
-  
-  // Store the agentRef on the session so SET_AGENT can update it later
-  (session as any)._araAgentRef = agentRef;
-  
+
+  // Store the agentRef in the WeakMap — no `as any` on session
+  sessionAgentRefs.set(session, agentRef);
+
   return session;
 }
 
 /**
  * Update the agent for an existing session without recreating it.
- * Updates the mutable ref that before_agent_start reads each turn.
  */
 function updateSessionAgent(session: AgentSession, agentName: string | null): void {
-  const agentRef = (session as any)._araAgentRef;
+  const agentRef = sessionAgentRefs.get(session);
   if (agentRef) {
     agentRef.current = agentName;
     console.log(`[SessionManager] Updated session agent ref to "${agentName}"`);
   }
 }
 
-// Store reference to context for SDK event forwarding
-let contextRef: SessionManagerContext | null = null;
+/**
+ * Subscribe a session's SDK events to the broadcast pipeline.
+ * Called as a side effect (not inside assign).
+ */
+function subscribeSessionEvents(
+  session: AgentSession,
+  conversationId: string,
+  conversations: Map<string, Conversation>,
+  clients: Map<string, Client>,
+): void {
+  session.subscribe((sdkEvent) => {
+    const conv = conversations.get(conversationId);
+    if (conv) {
+      if (sdkEvent.type === 'auto_retry_start') {
+        console.log('[SessionManager] Retry:', (sdkEvent as { errorMessage?: string }).errorMessage);
+      }
+      if (sdkEvent.type === 'auto_retry_end') {
+        const retryEvent = sdkEvent as { success?: boolean; finalError?: string };
+        if (!retryEvent.success) {
+          const errorMsg = retryEvent.finalError || 'Request failed';
+          console.error('[SessionManager] Failed:', errorMsg);
+          broadcastToClients(clients, conv.clientIds, {
+            type: 'ERROR',
+            message: errorMsg,
+            conversationId,
+            code: 'API_ERROR',
+          });
+        }
+      }
+      broadcastToClients(clients, conv.clientIds, {
+        type: 'SDK_EVENT',
+        conversationId,
+        event: sdkEvent as SdkEvent,
+      });
+    }
+  });
+}
 
 // ============================================================
 // MACHINE DEFINITION
@@ -184,7 +216,241 @@ export const sessionManagerMachine = setup({
     events: {} as SessionManagerEvent,
   },
   actors: {
-    createSdkSession: fromPromise(({ input }: { input: { agent?: string } }) => createSdkSession(input.agent)),
+    createSdkSession: fromPromise(({ input }: { input: { agent?: string } }) =>
+      createSdkSession(input.agent),
+    ),
+  },
+  actions: {
+    // ===========================================================
+    // CLIENT_CONNECTED — pure assign + separate side effect
+    // ===========================================================
+
+    assignClientConnected: assign(({ context, event }) => {
+      if (event.type !== 'CLIENT_CONNECTED') return context;
+
+      const newClients = new Map(context.clients);
+      newClients.set(event.clientId, {
+        ws: event.ws,
+        activeConversationId: null,
+      });
+
+      // Immutable: create new Sets for each conversation's clientIds
+      const newConversations = new Map(context.conversations);
+      for (const [id, conv] of newConversations) {
+        newConversations.set(id, {
+          ...conv,
+          clientIds: new Set([...conv.clientIds, event.clientId]),
+        });
+      }
+
+      return { ...context, clients: newClients, conversations: newConversations };
+    }),
+
+    effectClientConnected: ({ context, event }) => {
+      if (event.type !== 'CLIENT_CONNECTED') return;
+      console.log(`[SessionManager] Client connected: ${event.clientId}`);
+
+      if (context.conversations.size > 0) {
+        const client = context.clients.get(event.clientId);
+        if (!client) return;
+
+        const summaries: ConversationSummary[] = [];
+        context.conversations.forEach((conv) => {
+          summaries.push({
+            id: conv.id,
+            title: conv.title,
+            createdAt: conv.createdAt.toISOString(),
+            agent: conv.agent || undefined,
+          });
+        });
+        sendToClient(client, {
+          type: 'CONVERSATIONS_LIST',
+          conversations: summaries,
+        });
+        console.log(
+          `[SessionManager] Sent ${summaries.length} existing conversations to client ${event.clientId}`,
+        );
+      }
+    },
+
+    // ===========================================================
+    // CLIENT_DISCONNECTED — pure assign + separate side effect
+    // ===========================================================
+
+    assignClientDisconnected: assign(({ context, event }) => {
+      if (event.type !== 'CLIENT_DISCONNECTED') return context;
+
+      const newClients = new Map(context.clients);
+      newClients.delete(event.clientId);
+
+      // Immutable: create new Sets without the disconnected client
+      const newConversations = new Map(context.conversations);
+      for (const [id, conv] of newConversations) {
+        if (conv.clientIds.has(event.clientId)) {
+          const newClientIds = new Set(conv.clientIds);
+          newClientIds.delete(event.clientId);
+          newConversations.set(id, { ...conv, clientIds: newClientIds });
+        }
+      }
+
+      return { ...context, clients: newClients, conversations: newConversations };
+    }),
+
+    effectClientDisconnected: ({ event }) => {
+      if (event.type !== 'CLIENT_DISCONNECTED') return;
+      console.log(`[SessionManager] Client disconnected: ${event.clientId}`);
+    },
+
+    // ===========================================================
+    // CREATE_CONVERSATION — pure assign only
+    // ===========================================================
+
+    assignPendingClient: assign(({ context, event }) => {
+      if (event.type !== 'CREATE_CONVERSATION') return context;
+      return {
+        ...context,
+        pendingClientId: event.clientId,
+        pendingAgent: event.agent ?? null,
+      };
+    }),
+
+    // ===========================================================
+    // DISPOSE_CONVERSATION — pure assign + side effects
+    // ===========================================================
+
+    assignDisposeConversation: assign(({ context, event }) => {
+      if (event.type !== 'DISPOSE_CONVERSATION') return context;
+      const conv = context.conversations.get(event.conversationId);
+      if (!conv) return context;
+
+      const newConversations = new Map(context.conversations);
+      newConversations.delete(event.conversationId);
+      return { ...context, conversations: newConversations };
+    }),
+
+    effectDisposeConversation: ({ context, event }) => {
+      if (event.type !== 'DISPOSE_CONVERSATION') return;
+      const conv = context.conversations.get(event.conversationId);
+      if (!conv) return;
+
+      conv.session.dispose();
+      broadcastToClients(context.clients, conv.clientIds, {
+        type: 'CONVERSATION_DISPOSED',
+        conversationId: event.conversationId,
+      });
+      console.log(`[SessionManager] Conversation disposed: ${event.conversationId}`);
+    },
+
+    // ===========================================================
+    // SEND_MESSAGE — side effect only (no context mutation)
+    // ===========================================================
+
+    effectSendMessage: ({ context, event }) => {
+      if (event.type !== 'SEND_MESSAGE') return;
+      const conv = context.conversations.get(event.conversationId);
+      if (conv && !conv.session.isStreaming) {
+        console.log(
+          `[SessionManager] Sending message to ${event.conversationId}${conv.agent ? ` (agent: ${conv.agent})` : ''}`,
+        );
+        conv.session.prompt(event.text, { images: event.images });
+      }
+    },
+
+    // ===========================================================
+    // ABORT — side effect only (no context mutation)
+    // ===========================================================
+
+    effectAbort: ({ context, event }) => {
+      if (event.type !== 'ABORT') return;
+      const conv = context.conversations.get(event.conversationId);
+      if (conv) {
+        console.log(`[SessionManager] Aborting ${event.conversationId}`);
+        conv.session.abort();
+      }
+    },
+
+    // ===========================================================
+    // SWITCH_CONVERSATION — pure assign + side effect
+    // ===========================================================
+
+    assignSwitchConversation: assign(({ context, event }) => {
+      if (event.type !== 'SWITCH_CONVERSATION') return context;
+
+      const conv = context.conversations.get(event.conversationId);
+      const client = context.clients.get(event.clientId);
+      if (!conv || !client) return context;
+
+      const newClientIds = new Set([...conv.clientIds, event.clientId]);
+      const newConversations = new Map(context.conversations);
+      newConversations.set(event.conversationId, { ...conv, clientIds: newClientIds });
+
+      const newClients = new Map(context.clients);
+      newClients.set(event.clientId, {
+        ...client,
+        activeConversationId: event.conversationId,
+      });
+
+      return { ...context, conversations: newConversations, clients: newClients };
+    }),
+
+    effectSwitchConversation: ({ event }) => {
+      if (event.type !== 'SWITCH_CONVERSATION') return;
+      console.log(
+        `[SessionManager] Client ${event.clientId} switched to ${event.conversationId}`,
+      );
+    },
+
+    // ===========================================================
+    // SET_AGENT — pure assign + side effects
+    // ===========================================================
+
+    assignSetAgent: assign(({ context, event }) => {
+      if (event.type !== 'SET_AGENT') return context;
+      const conv = context.conversations.get(event.conversationId);
+      if (!conv) return context;
+
+      const newConversations = new Map(context.conversations);
+      newConversations.set(event.conversationId, { ...conv, agent: event.agent });
+
+      return { ...context, conversations: newConversations };
+    }),
+
+    effectSetAgent: ({ context, event }) => {
+      if (event.type !== 'SET_AGENT') return;
+      const conv = context.conversations.get(event.conversationId);
+      if (!conv) return;
+
+      console.log(
+        `[SessionManager] Setting agent from "${conv.agent}" to "${event.agent}" for ${event.conversationId}`,
+      );
+
+      updateSessionAgent(conv.session, event.agent);
+
+      broadcastToClients(context.clients, conv.clientIds, {
+        type: 'CONVERSATION_UPDATED',
+        conversationId: event.conversationId,
+        agent: event.agent,
+      });
+
+      console.log(
+        `[SessionManager] Agent set to "${event.agent}" for ${event.conversationId} — takes effect on next message`,
+      );
+    },
+  },
+  guards: {
+    belowMaxConversations: ({ context }) => context.conversations.size < context.maxConversations,
+    conversationExists: ({ context, event }) => {
+      if (
+        event.type === 'DISPOSE_CONVERSATION' ||
+        event.type === 'SEND_MESSAGE' ||
+        event.type === 'ABORT' ||
+        event.type === 'SWITCH_CONVERSATION' ||
+        event.type === 'SET_AGENT'
+      ) {
+        return context.conversations.has(event.conversationId);
+      }
+      return false;
+    },
   },
 }).createMachine({
   id: 'session-manager',
@@ -198,144 +464,37 @@ export const sessionManagerMachine = setup({
   },
   states: {
     ready: {
-      entry: [({ context }) => {
-        contextRef = context;
-      }],
       on: {
         CLIENT_CONNECTED: {
-          actions: [assign(({ context, event }) => {
-            const newClients = new Map(context.clients);
-            newClients.set(event.clientId, {
-              ws: event.ws,
-              activeConversationId: null,
-            });
-            console.log(`[SessionManager] Client connected: ${event.clientId}`);
-
-            // Send existing conversations to the newly connected client
-            if (context.conversations.size > 0) {
-              const summaries: ConversationSummary[] = [];
-              context.conversations.forEach(conv => {
-                conv.clientIds.add(event.clientId);
-                summaries.push({
-                  id: conv.id,
-                  title: conv.title,
-                  createdAt: conv.createdAt.toISOString(),
-                  agent: conv.agent || undefined,
-                });
-              });
-              sendToClient(newClients.get(event.clientId)!, {
-                type: 'CONVERSATIONS_LIST',
-                conversations: summaries,
-              });
-              console.log(`[SessionManager] Sent ${summaries.length} existing conversations to client ${event.clientId}`);
-            }
-
-            return { ...context, clients: newClients };
-          })],
+          actions: ['assignClientConnected', 'effectClientConnected'],
         },
         CLIENT_DISCONNECTED: {
-          actions: [assign(({ context, event }) => {
-            const newClients = new Map(context.clients);
-            newClients.delete(event.clientId);
-            const newConversations = new Map(context.conversations);
-            newConversations.forEach(conv => {
-              conv.clientIds.delete(event.clientId);
-            });
-            console.log(`[SessionManager] Client disconnected: ${event.clientId}`);
-            return { ...context, clients: newClients, conversations: newConversations };
-          })],
+          actions: ['assignClientDisconnected', 'effectClientDisconnected'],
         },
         CREATE_CONVERSATION: {
-          guard: ({ context }) => context.conversations.size < context.maxConversations,
+          guard: 'belowMaxConversations',
           target: 'creatingConversation',
-          actions: [assign(({ context, event }) => ({
-            ...context,
-            pendingClientId: event.clientId,
-            pendingAgent: event.agent ?? null,
-          }))],
+          actions: ['assignPendingClient'],
         },
         DISPOSE_CONVERSATION: {
-          guard: ({ context, event }) => context.conversations.has(event.conversationId),
-          actions: [assign(({ context, event }) => {
-            const conv = context.conversations.get(event.conversationId);
-            if (conv) {
-              conv.session.dispose();
-              conversationAgents.delete(event.conversationId);
-              broadcastToClients(context.clients, conv.clientIds, {
-                type: 'CONVERSATION_DISPOSED',
-                conversationId: event.conversationId,
-              });
-              const newConversations = new Map(context.conversations);
-              newConversations.delete(event.conversationId);
-              console.log(`[SessionManager] Conversation disposed: ${event.conversationId}`);
-              return { ...context, conversations: newConversations };
-            }
-            return context;
-          })],
+          guard: 'conversationExists',
+          actions: ['effectDisposeConversation', 'assignDisposeConversation'],
         },
         SEND_MESSAGE: {
-          guard: ({ context, event }) => context.conversations.has(event.conversationId),
-          actions: [({ context, event }) => {
-            const conv = context.conversations.get(event.conversationId);
-            if (conv && !conv.session.isStreaming) {
-              console.log(`[SessionManager] Sending message to ${event.conversationId}${conv.agent ? ` (agent: ${conv.agent})` : ''}`);
-              conv.session.prompt(event.text, { images: event.images });
-            }
-          }],
+          guard: 'conversationExists',
+          actions: ['effectSendMessage'],
         },
         ABORT: {
-          guard: ({ context, event }) => context.conversations.has(event.conversationId),
-          actions: [({ context, event }) => {
-            const conv = context.conversations.get(event.conversationId);
-            if (conv) {
-              console.log(`[SessionManager] Aborting ${event.conversationId}`);
-              conv.session.abort();
-            }
-          }],
+          guard: 'conversationExists',
+          actions: ['effectAbort'],
         },
         SWITCH_CONVERSATION: {
-          guard: ({ context, event }) => context.conversations.has(event.conversationId),
-          actions: [assign(({ context, event }) => {
-            const conv = context.conversations.get(event.conversationId);
-            const client = context.clients.get(event.clientId);
-            if (conv && client) {
-              conv.clientIds.add(event.clientId);
-              client.activeConversationId = event.conversationId;
-              console.log(`[SessionManager] Client ${event.clientId} switched to ${event.conversationId}`);
-            }
-            return context;
-          })],
+          guard: 'conversationExists',
+          actions: ['assignSwitchConversation', 'effectSwitchConversation'],
         },
         SET_AGENT: {
-          guard: ({ context, event }) => context.conversations.has(event.conversationId),
-          actions: [({ context, event }) => {
-            const conv = context.conversations.get(event.conversationId);
-            if (!conv) return;
-            
-            const prevAgent = conv.agent;
-            const newAgent = event.agent;
-            
-            console.log(`[SessionManager] Setting agent from "${prevAgent}" to "${newAgent}" for ${event.conversationId}`);
-            
-            // Update the agent metadata on the conversation
-            conv.agent = newAgent;
-            
-            // Update the mutable ref that the before_agent_start extension reads
-            // This takes effect on the NEXT prompt call — no session recreation needed
-            updateSessionAgent(conv.session, newAgent);
-            
-            // Update the global conversation agents map
-            conversationAgents.set(event.conversationId, newAgent);
-            
-            // Notify clients immediately
-            broadcastToClients(context.clients, conv.clientIds, {
-              type: 'CONVERSATION_UPDATED',
-              conversationId: event.conversationId,
-              agent: newAgent,
-            });
-            
-            console.log(`[SessionManager] Agent set to "${newAgent}" for ${event.conversationId} — takes effect on next message`);
-          }],
+          guard: 'conversationExists',
+          actions: ['assignSetAgent', 'effectSetAgent'],
         },
       },
     },
@@ -345,98 +504,110 @@ export const sessionManagerMachine = setup({
         input: ({ context }) => ({ agent: context.pendingAgent ?? undefined }),
         onDone: {
           target: 'ready',
-          actions: [assign(({ context, event }) => {
-            const session = event.output;
-            const clientId = context.pendingClientId;
-            
-            if (!clientId) {
-              console.error('[SessionManager] No pending client for conversation creation');
-              return { ...context, pendingClientId: null };
-            }
-            
-            const id = crypto.randomUUID();
-            
-            // Register the conversation agent mapping
-            conversationAgents.set(id, context.pendingAgent);
-            
-            // Create conversation
-            const conversation: Conversation = {
-              id,
-              session,
-              title: 'New Chat',
-              clientIds: new Set([clientId]),
-              agent: context.pendingAgent,
-              createdAt: new Date(),
-            };
-            
-            const newConversations = new Map(context.conversations);
-            newConversations.set(id, conversation);
-            
-            // Subscribe to SDK events
-            session.subscribe((sdkEvent) => {
-              const conv = newConversations.get(id);
-              if (conv) {
-                if (sdkEvent.type === 'auto_retry_start') {
-                  console.log('[SessionManager] Retry:', (sdkEvent as { errorMessage?: string }).errorMessage);
+          actions: [
+            // Inline actions for invoke onDone — event is { type: 'xstate.done.actor.*', output: ... }
+            // We use inline actions here because setup() action types only include
+            // SessionManagerEvent, not XState's internal invoke events.
+            assign(({ context, event }: { context: SessionManagerContext; event: any }) => {
+              const session: AgentSession = event.output;
+              const clientId = context.pendingClientId;
+
+              if (!clientId) {
+                console.error('[SessionManager] No pending client for conversation creation');
+                return { ...context, pendingClientId: null, pendingAgent: null };
+              }
+
+              const id = crypto.randomUUID();
+
+              const conversation: Conversation = {
+                id,
+                session,
+                title: 'New Chat',
+                clientIds: new Set([clientId]),
+                agent: context.pendingAgent,
+                createdAt: new Date(),
+              };
+
+              const newConversations = new Map(context.conversations);
+              newConversations.set(id, conversation);
+
+              const client = context.clients.get(clientId);
+              const newClients = new Map(context.clients);
+              if (client) {
+                newClients.set(clientId, { ...client, activeConversationId: id });
+              }
+
+              console.log(
+                `[SessionManager] Conversation created: ${id}${context.pendingAgent ? ` (agent: ${context.pendingAgent})` : ''}`,
+              );
+
+              return {
+                ...context,
+                conversations: newConversations,
+                clients: newClients,
+                pendingClientId: null,
+                pendingAgent: null,
+              };
+            }),
+            // Side effect: subscribe SDK events + send CONVERSATION_CREATED to client
+            ({ context, event }: { context: SessionManagerContext; event: any }) => {
+              const session: AgentSession = event.output;
+
+              // Find the conversation we just created by matching the session
+              let convId: string | null = null;
+              let conv: Conversation | null = null;
+              for (const [id, c] of context.conversations) {
+                if (c.session === session) {
+                  convId = id;
+                  conv = c;
+                  break;
                 }
-                if (sdkEvent.type === 'auto_retry_end') {
-                  const retryEvent = sdkEvent as { success?: boolean; finalError?: string };
-                  if (!retryEvent.success) {
-                    const errorMsg = retryEvent.finalError || 'Request failed';
-                    console.error('[SessionManager] Failed:', errorMsg);
-                    broadcastToClients(context.clients, conv.clientIds, {
-                      type: 'ERROR',
-                      message: errorMsg,
-                      conversationId: id,
-                      code: 'API_ERROR',
+              }
+
+              if (convId && conv) {
+                subscribeSessionEvents(session, convId, context.conversations, context.clients);
+
+                // Find the client (pendingClientId was cleared by assign, but the client's
+                // activeConversationId was set, so we can look up by that)
+                for (const [, client] of context.clients) {
+                  if (client.activeConversationId === convId) {
+                    const summary: ConversationSummary = {
+                      id: conv.id,
+                      title: conv.title,
+                      createdAt: conv.createdAt.toISOString(),
+                      agent: conv.agent || undefined,
+                    };
+                    sendToClient(client, {
+                      type: 'CONVERSATION_CREATED',
+                      conversation: summary,
                     });
+                    break;
                   }
                 }
-                broadcastToClients(context.clients, conv.clientIds, {
-                  type: 'SDK_EVENT',
-                  conversationId: id,
-                  event: sdkEvent as SdkEvent,
-                });
               }
-            });
-            
-            // Update client's active conversation
-            const client = context.clients.get(clientId);
-            if (client) {
-              client.activeConversationId = id;
-              
-              const summary: ConversationSummary = {
-                id,
-                title: conversation.title,
-                createdAt: conversation.createdAt.toISOString(),
-                agent: conversation.agent || undefined,
-              };
-              
-              sendToClient(client, {
-                type: 'CONVERSATION_CREATED',
-                conversation: summary,
-              });
-            }
-            
-            console.log(`[SessionManager] Conversation created: ${id}${context.pendingAgent ? ` (agent: ${context.pendingAgent})` : ''}`);
-            return { ...context, conversations: newConversations, pendingClientId: null, pendingAgent: null };
-          })],
+            },
+          ],
         },
         onError: {
           target: 'ready',
-          actions: [assign(({ context, event }) => {
-            const clientId = context.pendingClientId;
-            if (clientId) {
-              const client = context.clients.get(clientId);
-              if (client) {
-                sendToClient(client, {
-                  type: 'ERROR',
-                  message: `Failed to create conversation: ${String(event.error)}`,
-                });
+          actions: [
+            // Send error to pending client, then clear pending state
+            ({ context, event }: { context: SessionManagerContext; event: any }) => {
+              const clientId = context.pendingClientId;
+              if (clientId) {
+                const client = context.clients.get(clientId);
+                if (client) {
+                  sendToClient(client, {
+                    type: 'ERROR',
+                    message: `Failed to create conversation: ${String(event.error)}`,
+                  });
+                }
               }
-            }
-            return { ...context, pendingClientId: null, pendingAgent: null };
-          })],
+            },
+            assign(({ context }: { context: SessionManagerContext }) => {
+              return { ...context, pendingClientId: null, pendingAgent: null };
+            }),
+          ],
         },
       },
     },

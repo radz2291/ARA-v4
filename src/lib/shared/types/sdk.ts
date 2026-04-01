@@ -1,42 +1,76 @@
 /**
  * SDK Event Types
- * 
+ *
  * These match the events emitted by AgentSession.subscribe() from Pi SDK.
  * Forwarded directly from SDK to clients via WebSocket.
- * 
- * Note: We use a loose type here since we just forward events to the client.
- * The client handles the specific event structure.
+ *
+ * Uses a discriminated union on `type` for full type safety.
+ * A loose `UnknownSdkEvent` fallback exists for unrecognised events,
+ * kept separate so it doesn't poison the specific members via index signatures.
  */
 
 // ============================================================
-// SDK EVENT (loose type for forwarding)
+// ASSISTANT MESSAGE SUB-EVENTS
 // ============================================================
 
-export interface SdkEvent {
+export interface TextDeltaEvent {
+  type: 'text_delta';
+  delta: string;
+}
+
+export interface ThinkingDeltaEvent {
+  type: 'thinking_delta';
+  delta: string;
+}
+
+export type AssistantMessageEvent = TextDeltaEvent | ThinkingDeltaEvent;
+
+// ============================================================
+// SDK EVENT DISCRIMINATED UNION
+// ============================================================
+
+export type KnownSdkEvent =
+  | { type: 'message_start' }
+  | { type: 'message_update'; assistantMessageEvent: AssistantMessageEvent }
+  | { type: 'tool_execution_start'; toolCallId: string; toolName: string; args: Record<string, unknown> }
+  | { type: 'tool_execution_end'; toolCallId: string; isError: boolean; result: unknown }
+  | { type: 'agent_end' }
+  | { type: 'auto_retry_start'; errorMessage?: string }
+  | { type: 'auto_retry_end'; success?: boolean; finalError?: string };
+
+/**
+ * Loose fallback for unrecognised SDK events we just forward to the client.
+ * Kept separate from KnownSdkEvent so the index signature doesn't erase
+ * typed properties on the specific members.
+ */
+export interface UnknownSdkEvent {
   type: string;
   [key: string]: unknown;
 }
 
+/** Full union — use KnownSdkEvent in switch statements for full narrowing. */
+export type SdkEvent = KnownSdkEvent | UnknownSdkEvent;
+
 // ============================================================
-// HELPER: Check if event has text_delta
+// HELPERS: Type-safe event checks
 // ============================================================
 
-export function isTextDeltaEvent(event: SdkEvent): event is SdkEvent & {
-  type: 'message_update';
-  assistantMessageEvent: { type: 'text_delta'; delta: string };
-} {
+export function isTextDeltaEvent(
+  event: SdkEvent,
+): event is KnownSdkEvent & { type: 'message_update'; assistantMessageEvent: TextDeltaEvent } {
   return (
     event.type === 'message_update' &&
-    (event as any).assistantMessageEvent?.type === 'text_delta'
+    'assistantMessageEvent' in event &&
+    (event.assistantMessageEvent as AssistantMessageEvent)?.type === 'text_delta'
   );
 }
 
-export function isThinkingDeltaEvent(event: SdkEvent): event is SdkEvent & {
-  type: 'message_update';
-  assistantMessageEvent: { type: 'thinking_delta'; delta: string };
-} {
+export function isThinkingDeltaEvent(
+  event: SdkEvent,
+): event is KnownSdkEvent & { type: 'message_update'; assistantMessageEvent: ThinkingDeltaEvent } {
   return (
     event.type === 'message_update' &&
-    (event as any).assistantMessageEvent?.type === 'thinking_delta'
+    'assistantMessageEvent' in event &&
+    (event.assistantMessageEvent as AssistantMessageEvent)?.type === 'thinking_delta'
   );
 }

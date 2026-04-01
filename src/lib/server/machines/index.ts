@@ -1,10 +1,10 @@
 /**
  * Server XState Machines
- * 
+ *
  * Re-exports all server-side machines for easy imports.
  */
 
-export { sessionManagerMachine } from './sessionManagerMachine';
+export { sessionManagerMachine, broadcastToClients, sendToClient } from './sessionManagerMachine';
 export type { SessionManagerContext, SessionManagerEvent, Conversation, Client } from './sessionManagerMachine';
 
 export { historyMachine } from './historyMachine';

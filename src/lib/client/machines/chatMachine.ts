@@ -7,21 +7,22 @@
  * idle ↔ streaming transitions, and stopping it on disconnect.
  *
  * States, not flags:
- *   disconnected  → reconnecting via `after` delay
- *   online.connecting → WebSocket opening
- *   online.idle        → connected, no active response
- *   online.streaming   → response in progress
+ *   disconnected.idle        → fresh start, waiting for explicit CONNECT
+ *   disconnected.reconnecting → auto-reconnect with exponential backoff
+ *   online.connecting        → WebSocket opening
+ *   online.idle              → connected, no active response
+ *   online.streaming         → response in progress
  */
 
-import { setup, assign, fromCallback, sendTo } from 'xstate';
+import { setup, assign, assertEvent, fromCallback, sendTo } from 'xstate';
 import type {
   ClientMessage,
   ServerMessage,
   ConversationSummary,
   AgentInfo,
   SessionInfo,
-  SdkEvent,
 } from '$lib/shared/types';
+import type { SdkEvent } from '$lib/shared/types/sdk';
 import type {
   Conversation,
   AssistantMessage,
@@ -185,7 +186,11 @@ function applySdkEvent(
   let newIsStreaming = conv.isStreaming;
   let newTitle = conv.title;
 
-  switch (sdkEvent.type) {
+  // We branch on the known event types only.
+  // Unknown events fall through the switch without effect.
+  const type = sdkEvent.type as string;
+
+  switch (type) {
     case 'message_start': {
       const existingIdx = newMessages.findIndex(
         (m) => m.role === 'assistant' && isAssistantMessage(m) && m.isStreaming,
@@ -217,14 +222,15 @@ function applySdkEvent(
       );
       if (tIdx !== -1) {
         const msg = newMessages[tIdx] as AssistantMessage;
+        const e = sdkEvent as unknown as { toolCallId: string; toolName: string; args: Record<string, unknown> };
         newMessages[tIdx] = {
           ...msg,
           toolCalls: [
             ...msg.toolCalls,
             {
-              id: (sdkEvent as any).toolCallId,
-              name: (sdkEvent as any).toolName,
-              args: (sdkEvent as any).args,
+              id: e.toolCallId,
+              name: e.toolName,
+              args: e.args,
               status: 'running' as const,
             },
           ],
@@ -239,15 +245,14 @@ function applySdkEvent(
       );
       if (teIdx !== -1) {
         const msg = newMessages[teIdx] as AssistantMessage;
+        const e = sdkEvent as unknown as { toolCallId: string; isError: boolean; result: unknown };
         const toolCalls = msg.toolCalls.map((tc) =>
-          tc.id === (sdkEvent as any).toolCallId
+          tc.id === e.toolCallId
             ? {
                 ...tc,
-                status: ((sdkEvent as any).isError ? 'error' : 'completed') as
-                  | 'error'
-                  | 'completed',
-                result: (sdkEvent as any).result,
-                error: (sdkEvent as any).isError ? String((sdkEvent as any).result) : undefined,
+                status: (e.isError ? 'error' : 'completed') as 'error' | 'completed',
+                result: e.result,
+                error: e.isError ? String(e.result) : undefined,
               }
             : tc,
         );
@@ -316,7 +321,10 @@ export const chatMachine = setup({
   actions: {
     // --- Input ---
     setInput: assign({
-      inputText: ({ event }) => (event.type === 'SET_INPUT' ? event.text : ''),
+      inputText: ({ event }) => {
+        assertEvent(event, 'SET_INPUT');
+        return event.text;
+      },
     }),
     clearInput: assign({ inputText: '' }),
 
@@ -329,7 +337,7 @@ export const chatMachine = setup({
     // --- Conversations ---
     addConversation: assign({
       conversations: ({ context, event }) => {
-        if (event.type !== 'CONVERSATION_CREATED') return context.conversations;
+        assertEvent(event, 'CONVERSATION_CREATED');
         const summary = event.conversation;
         const conversation: Conversation = {
           id: summary.id,
@@ -344,21 +352,21 @@ export const chatMachine = setup({
         newMap.set(summary.id, conversation);
         return newMap;
       },
-      activeConversationId: ({ context, event }) => {
-        if (event.type !== 'CONVERSATION_CREATED') return context.activeConversationId;
+      activeConversationId: ({ event }) => {
+        assertEvent(event, 'CONVERSATION_CREATED');
         return event.conversation.id;
       },
     }),
 
     removeConversation: assign({
       conversations: ({ context, event }) => {
-        if (event.type !== 'CONVERSATION_DISPOSED') return context.conversations;
+        assertEvent(event, 'CONVERSATION_DISPOSED');
         const newMap = new Map(context.conversations);
         newMap.delete(event.conversationId);
         return newMap;
       },
       activeConversationId: ({ context, event }) => {
-        if (event.type !== 'CONVERSATION_DISPOSED') return context.activeConversationId;
+        assertEvent(event, 'CONVERSATION_DISPOSED');
         return context.activeConversationId === event.conversationId
           ? null
           : context.activeConversationId;
@@ -367,7 +375,7 @@ export const chatMachine = setup({
 
     restoreConversations: assign({
       conversations: ({ context, event }) => {
-        if (event.type !== 'CONVERSATIONS_LIST') return context.conversations;
+        assertEvent(event, 'CONVERSATIONS_LIST');
         const existingMap = new Map(context.conversations);
         const newMap = new Map<string, Conversation>();
         for (const summary of event.conversations) {
@@ -389,7 +397,7 @@ export const chatMachine = setup({
         return newMap;
       },
       activeConversationId: ({ context, event }) => {
-        if (event.type !== 'CONVERSATIONS_LIST') return context.activeConversationId;
+        assertEvent(event, 'CONVERSATIONS_LIST');
         if (context.activeConversationId) return context.activeConversationId;
         const convs = event.conversations;
         return convs.length > 0 ? convs[convs.length - 1].id : null;
@@ -397,13 +405,15 @@ export const chatMachine = setup({
     }),
 
     switchActiveConversation: assign({
-      activeConversationId: ({ event }) =>
-        event.type === 'SWITCH_CONVERSATION' ? event.conversationId : '',
+      activeConversationId: ({ event }) => {
+        assertEvent(event, 'SWITCH_CONVERSATION');
+        return event.conversationId;
+      },
     }),
 
     updateConversationAgent: assign({
       conversations: ({ context, event }) => {
-        if (event.type !== 'CONVERSATION_UPDATED') return context.conversations;
+        assertEvent(event, 'CONVERSATION_UPDATED');
         const newMap = new Map(context.conversations);
         const conv = newMap.get(event.conversationId);
         if (conv) {
@@ -416,7 +426,7 @@ export const chatMachine = setup({
     // --- Optimistic user message append ---
     addUserMessage: assign({
       conversations: ({ context, event }) => {
-        if (event.type !== 'SEND_MESSAGE') return context.conversations;
+        assertEvent(event, 'SEND_MESSAGE');
         const convId = context.activeConversationId;
         if (!convId) return context.conversations;
         const conv = context.conversations.get(convId);
@@ -432,36 +442,43 @@ export const chatMachine = setup({
     // --- SDK events ---
     handleSdkEvent: assign({
       conversations: ({ context, event }) => {
-        if (event.type !== 'SDK_EVENT') return context.conversations;
+        assertEvent(event, 'SDK_EVENT');
         return applySdkEvent(context.conversations, event.conversationId, event.event);
       },
     }),
 
     // --- Agents ---
     setAgents: assign({
-      agents: ({ event }) => (event.type === 'AGENTS_LIST' ? event.agents : []),
+      agents: ({ event }) => {
+        assertEvent(event, 'AGENTS_LIST');
+        return event.agents;
+      },
     }),
 
     // --- History ---
     setSessions: assign({
-      sessions: ({ event }) => (event.type === 'HISTORY_LOADED' ? event.sessions : []),
+      sessions: ({ event }) => {
+        assertEvent(event, 'HISTORY_LOADED');
+        return event.sessions;
+      },
     }),
 
     // --- Error ---
     setError: assign({
-      error: ({ event }) => (event.type === 'ERROR' ? event.message : null),
+      error: ({ event }) => {
+        assertEvent(event, 'ERROR');
+        return event.message;
+      },
     }),
     clearError: assign({ error: null }),
 
     // --- Forward to server (needs context for conversationId) ---
     forwardSendMessage: sendTo('wsTransport', ({ context, event }) => {
-      if (event.type !== 'SEND_MESSAGE') {
-        return { type: 'TRANSPORT_SEND', payload: { type: 'SEND_MESSAGE', conversationId: '', text: '' } };
-      }
+      assertEvent(event, 'SEND_MESSAGE');
       return {
-        type: 'TRANSPORT_SEND',
+        type: 'TRANSPORT_SEND' as const,
         payload: {
-          type: 'SEND_MESSAGE',
+          type: 'SEND_MESSAGE' as const,
           conversationId: context.activeConversationId!,
           text: event.text,
           images: event.images,
@@ -469,45 +486,53 @@ export const chatMachine = setup({
       };
     }),
     forwardAbort: sendTo('wsTransport', ({ context }) => ({
-      type: 'TRANSPORT_SEND',
+      type: 'TRANSPORT_SEND' as const,
       payload: {
-        type: 'ABORT',
+        type: 'ABORT' as const,
         conversationId: context.activeConversationId!,
       },
     })),
 
     // Forwarders for events that don't need context
-    forwardCreateConversation: sendTo('wsTransport', ({ event }) => ({
-      type: 'TRANSPORT_SEND',
-      payload: event.type === 'CREATE_CONVERSATION'
-        ? { type: 'CREATE_CONVERSATION', agent: event.agent }
-        : { type: 'CREATE_CONVERSATION' },
-    })),
-    forwardDisposeConversation: sendTo('wsTransport', ({ event }) => ({
-      type: 'TRANSPORT_SEND',
-      payload: event.type === 'DISPOSE_CONVERSATION'
-        ? { type: 'DISPOSE_CONVERSATION', conversationId: event.conversationId }
-        : { type: 'DISPOSE_CONVERSATION', conversationId: '' },
-    })),
-    forwardSwitchConversation: sendTo('wsTransport', ({ event }) => ({
-      type: 'TRANSPORT_SEND',
-      payload: event.type === 'SWITCH_CONVERSATION'
-        ? { type: 'SWITCH_CONVERSATION', conversationId: event.conversationId }
-        : { type: 'SWITCH_CONVERSATION', conversationId: '' },
-    })),
-    forwardSetAgent: sendTo('wsTransport', ({ event }) => ({
-      type: 'TRANSPORT_SEND',
-      payload: event.type === 'SET_AGENT'
-        ? { type: 'SET_AGENT', conversationId: event.conversationId, agent: event.agent }
-        : { type: 'SET_AGENT', conversationId: '', agent: null },
-    })),
+    forwardCreateConversation: sendTo('wsTransport', ({ event }) => {
+      assertEvent(event, 'CREATE_CONVERSATION');
+      return {
+        type: 'TRANSPORT_SEND' as const,
+        payload: { type: 'CREATE_CONVERSATION' as const, agent: event.agent },
+      };
+    }),
+    forwardDisposeConversation: sendTo('wsTransport', ({ event }) => {
+      assertEvent(event, 'DISPOSE_CONVERSATION');
+      return {
+        type: 'TRANSPORT_SEND' as const,
+        payload: { type: 'DISPOSE_CONVERSATION' as const, conversationId: event.conversationId },
+      };
+    }),
+    forwardSwitchConversation: sendTo('wsTransport', ({ event }) => {
+      assertEvent(event, 'SWITCH_CONVERSATION');
+      return {
+        type: 'TRANSPORT_SEND' as const,
+        payload: { type: 'SWITCH_CONVERSATION' as const, conversationId: event.conversationId },
+      };
+    }),
+    forwardSetAgent: sendTo('wsTransport', ({ event }) => {
+      assertEvent(event, 'SET_AGENT');
+      return {
+        type: 'TRANSPORT_SEND' as const,
+        payload: {
+          type: 'SET_AGENT' as const,
+          conversationId: event.conversationId,
+          agent: event.agent,
+        },
+      };
+    }),
     forwardListAgents: sendTo('wsTransport', () => ({
-      type: 'TRANSPORT_SEND',
-      payload: { type: 'LIST_AGENTS' },
+      type: 'TRANSPORT_SEND' as const,
+      payload: { type: 'LIST_AGENTS' as const },
     })),
     forwardLoadHistory: sendTo('wsTransport', () => ({
-      type: 'TRANSPORT_SEND',
-      payload: { type: 'LOAD_HISTORY' },
+      type: 'TRANSPORT_SEND' as const,
+      payload: { type: 'LOAD_HISTORY' as const },
     })),
   },
   guards: {
@@ -545,18 +570,32 @@ export const chatMachine = setup({
   },
   states: {
     // --------------------------------------------------------
-    // DISCONNECTED — auto-reconnect with exponential backoff
+    // DISCONNECTED — split into idle (fresh) vs reconnecting
     // --------------------------------------------------------
     disconnected: {
-      on: {
-        CONNECT: 'online',
-      },
-      after: {
-        RECONNECT_DELAY: {
-          guard: 'canRetry',
-          target: 'online',
-          actions: ['incrementReconnectAttempts'],
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            CONNECT: '#chat.online',
+          },
         },
+        reconnecting: {
+          after: {
+            RECONNECT_DELAY: {
+              guard: 'canRetry',
+              target: '#chat.online',
+              actions: ['incrementReconnectAttempts'],
+            },
+          },
+          on: {
+            CONNECT: '#chat.online',
+          },
+        },
+      },
+      on: {
+        // Allow these in any disconnected sub-state
+        TRANSPORT_CLOSE: { target: '.reconnecting' },
       },
     },
 
@@ -572,7 +611,7 @@ export const chatMachine = setup({
       },
       on: {
         TRANSPORT_CLOSE: {
-          target: 'disconnected',
+          target: 'disconnected.reconnecting',
         },
         // --- Server events handled in ANY online sub-state ---
         CONVERSATION_CREATED: { actions: ['addConversation'] },
@@ -606,7 +645,7 @@ export const chatMachine = setup({
         LOAD_HISTORY: {
           actions: ['forwardLoadHistory'],
         },
-        DISCONNECT: 'disconnected',
+        DISCONNECT: 'disconnected.idle',
       },
       initial: 'connecting',
       states: {

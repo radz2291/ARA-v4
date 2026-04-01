@@ -1,13 +1,13 @@
 /**
  * App Machine
- * 
+ *
  * Client-side machine that owns global application state:
  * - Theme (light/dark/system)
  * - Sidebar visibility
  * - Initialization state
  */
 
-import { setup, assign } from 'xstate';
+import { setup, assign, assertEvent } from 'xstate';
 
 // ============================================================
 // TYPES
@@ -29,7 +29,7 @@ export type AppEvent =
   | { type: 'CLOSE_SIDEBAR' };
 
 // ============================================================
-// HELPERS
+// HELPERS (pure reads, impure writes separated)
 // ============================================================
 
 function loadStoredTheme(): Theme {
@@ -42,22 +42,22 @@ function loadStoredTheme(): Theme {
   return 'dark';
 }
 
-function saveTheme(theme: Theme): void {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('ara-theme', theme);
-  }
-}
-
 function applyTheme(theme: Theme): void {
   if (typeof window === 'undefined') return;
-  
+
   const root = document.documentElement;
-  
+
   if (theme === 'system') {
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     root.classList.toggle('dark', prefersDark);
   } else {
     root.classList.toggle('dark', theme === 'dark');
+  }
+}
+
+function saveTheme(theme: Theme): void {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('ara-theme', theme);
   }
 }
 
@@ -74,15 +74,17 @@ export const appMachine = setup({
     loadTheme: assign({
       theme: () => loadStoredTheme(),
     }),
-    setTheme: assign({
+    applyThemeOnInit: ({ context }) => {
+      applyTheme(context.theme);
+    },
+    assignTheme: assign({
       theme: ({ event }) => {
-        if (event.type !== 'SET_THEME') return 'dark';
-        saveTheme(event.theme);
-        applyTheme(event.theme);
+        assertEvent(event, 'SET_THEME');
         return event.theme;
       },
     }),
-    applyThemeOnInit: ({ context }) => {
+    effectSetTheme: ({ context }) => {
+      saveTheme(context.theme);
       applyTheme(context.theme);
     },
     toggleSidebar: assign({
@@ -112,17 +114,17 @@ export const appMachine = setup({
     },
     ready: {
       on: {
-        SET_THEME: { 
-          actions: ['setTheme'] 
+        SET_THEME: {
+          actions: ['assignTheme', 'effectSetTheme'],
         },
-        TOGGLE_SIDEBAR: { 
-          actions: ['toggleSidebar'] 
+        TOGGLE_SIDEBAR: {
+          actions: ['toggleSidebar'],
         },
-        OPEN_SIDEBAR: { 
-          actions: assign({ sidebarOpen: true }) 
+        OPEN_SIDEBAR: {
+          actions: assign({ sidebarOpen: true }),
         },
-        CLOSE_SIDEBAR: { 
-          actions: assign({ sidebarOpen: false }) 
+        CLOSE_SIDEBAR: {
+          actions: assign({ sidebarOpen: false }),
         },
       },
     },
