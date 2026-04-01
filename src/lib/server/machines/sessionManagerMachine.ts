@@ -84,22 +84,27 @@ async function createSdkSession(agentName?: string | null): Promise<AgentSession
     const prompt = loadAgentSystemPromptByName(agentName, process.cwd());
     if (prompt) {
       systemPromptContent = prompt;
-      console.log(`[SessionManager] Using agent "${agentName}" system prompt`);
+      console.log(`[SessionManager] Using agent "${agentName}" system prompt (${prompt.length} chars)`);
     } else {
       console.warn(`[SessionManager] Agent "${agentName}" has no SYSTEM.md, using default`);
     }
   }
   
-  const loaderOpts: any = { cwd: process.cwd() };
-  if (systemPromptContent) {
-    loaderOpts.systemPromptOverride = () => systemPromptContent!;
-  }
+  const loaderOpts = {
+    cwd: process.cwd(),
+    systemPromptOverride: systemPromptContent
+      ? ((_base: string | undefined) => systemPromptContent!)
+      : undefined,
+  };
+  
+  const loader = new DefaultResourceLoader(loaderOpts);
+  await loader.reload();
   
   const { session } = await createAgentSession({
     sessionManager: PiSessionManager.inMemory(),
     authStorage: AuthStorage.create(),
     modelRegistry: new ModelRegistry(AuthStorage.create()),
-    resourceLoader: new DefaultResourceLoader(loaderOpts),
+    resourceLoader: loader,
   });
   return session;
 }
@@ -247,7 +252,7 @@ export const sessionManagerMachine = setup({
             console.log(`[SessionManager] Setting agent to "${event.agent}" for ${event.conversationId}`);
             oldConv.session.dispose();
             
-            createSdkSession()
+            createSdkSession(event.agent)
               .then(session => {
                 session.subscribe((sdkEvent) => {
                   if (oldConv) {
