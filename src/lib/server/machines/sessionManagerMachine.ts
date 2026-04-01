@@ -246,29 +246,39 @@ export const sessionManagerMachine = setup({
         SET_AGENT: {
           guard: ({ context, event }) => context.conversations.has(event.conversationId),
           actions: [({ context, event }) => {
-            const oldConv = context.conversations.get(event.conversationId);
-            if (!oldConv) return;
+            const conv = context.conversations.get(event.conversationId);
+            if (!conv) return;
             
             console.log(`[SessionManager] Setting agent to "${event.agent}" for ${event.conversationId}`);
-            oldConv.session.dispose();
             
+            // Create new session BEFORE disposing the old one
             createSdkSession(event.agent)
               .then(session => {
                 session.subscribe((sdkEvent) => {
-                  if (oldConv) {
-                    broadcastToClients(context.clients, oldConv.clientIds, {
-                      type: 'SDK_EVENT',
-                      conversationId: event.conversationId,
-                      event: sdkEvent as SdkEvent,
-                    });
-                  }
+                  broadcastToClients(context.clients, conv.clientIds, {
+                    type: 'SDK_EVENT',
+                    conversationId: event.conversationId,
+                    event: sdkEvent as SdkEvent,
+                  });
                 });
-                oldConv.session = session;
-                oldConv.agent = event.agent;
+                
+                // Swap: dispose old, set new
+                conv.session.dispose();
+                conv.session = session;
+                conv.agent = event.agent;
+                
+                // Notify clients that the agent was updated
+                broadcastToClients(context.clients, conv.clientIds, {
+                  type: 'CONVERSATION_UPDATED',
+                  conversationId: event.conversationId,
+                  agent: event.agent,
+                });
+                
+                console.log(`[SessionManager] Agent set to "${event.agent}" for ${event.conversationId}`);
               })
               .catch(error => {
                 console.error(`[SessionManager] Failed to set agent:`, error);
-                broadcastToClients(context.clients, oldConv.clientIds, {
+                broadcastToClients(context.clients, conv.clientIds, {
                   type: 'ERROR',
                   message: `Failed to set agent: ${error}`,
                   conversationId: event.conversationId,

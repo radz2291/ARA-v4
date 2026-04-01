@@ -124,6 +124,12 @@ export interface ConversationsListMessage {
   conversations: ConversationSummary[];
 }
 
+export interface ConversationUpdatedMessage {
+  type: 'CONVERSATION_UPDATED';
+  conversationId: string;
+  agent: string | null;
+}
+
 export interface ErrorMessage {
   type: 'ERROR';
   message: string;
@@ -135,6 +141,7 @@ export type ServerMessage =
   | ConversationCreatedMessage
   | ConversationDisposedMessage
   | ConversationsListMessage
+  | ConversationUpdatedMessage
   | AgentsListMessage
   | SdkEventMessage
   | HistoryLoadedMessage

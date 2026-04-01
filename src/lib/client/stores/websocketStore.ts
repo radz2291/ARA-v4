@@ -132,6 +132,17 @@ function createWebSocketStore() {
       case 'AGENTS_LIST':
         update(s => ({ ...s, agents: msg.agents }));
         break;
+      
+      case 'CONVERSATION_UPDATED':
+        update(s => ({
+          ...s,
+          conversations: s.conversations.map(c =>
+            c.id === msg.conversationId
+              ? { ...c, agent: msg.agent }
+              : c
+          ),
+        }));
+        break;
         
       case 'HISTORY_LOADED':
         update(s => ({ ...s, sessions: msg.sessions }));
