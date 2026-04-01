@@ -8,6 +8,7 @@ import type { WebSocket } from 'ws';
 import { createActor, type ActorRefFrom } from 'xstate';
 import { sessionManagerMachine } from './machines/sessionManagerMachine';
 import type { ClientMessage } from '$lib/shared/types';
+import { discoverAgents } from './agents';
 
 // Global session manager actor
 let sessionManagerActor: ActorRefFrom<typeof sessionManagerMachine> | null = null;
@@ -126,6 +127,10 @@ function routeMessage(
       });
       break;
       
+    case 'LIST_AGENTS':
+      handleListAgents(clientId, sessionManager);
+      break;
+      
     case 'LOAD_HISTORY':
       console.log('[WebSocket] LOAD_HISTORY not yet implemented');
       break;
@@ -133,6 +138,32 @@ function routeMessage(
     case 'FORK_SESSION':
       console.log('[WebSocket] FORK_SESSION not yet implemented');
       break;
+  }
+}
+
+/**
+ * Handle LIST_AGENTS: discover agents and send them back.
+ */
+function handleListAgents(
+  clientId: string,
+  sessionManager: ActorRefFrom<typeof sessionManagerMachine>
+) {
+  const agents = discoverAgents(process.cwd());
+  
+  // Get the client's WebSocket from the machine context
+  const snapshot = sessionManager.getSnapshot();
+  const client = snapshot.context.clients.get(clientId);
+  
+  if (client && client.ws.readyState === 1) {
+    client.ws.send(JSON.stringify({
+      type: 'AGENTS_LIST',
+      agents: agents.map(a => ({
+        name: a.name,
+        category: a.category,
+        description: a.description,
+        source: a.source,
+      })),
+    }));
   }
 }
 

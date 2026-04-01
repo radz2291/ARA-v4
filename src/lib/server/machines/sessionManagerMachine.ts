@@ -15,6 +15,7 @@ import {
 } from '@mariozechner/pi-coding-agent';
 import type { WebSocket } from 'ws';
 import type { ServerMessage, ConversationSummary, SdkEvent } from '$lib/shared/types';
+import { loadAgentSystemPromptByName } from '$lib/server/agents';
 
 // ============================================================
 // TYPES
@@ -39,6 +40,7 @@ export interface SessionManagerContext {
   clients: Map<string, Client>;
   maxConversations: number;
   pendingClientId: string | null;
+  pendingAgent: string | null;
 }
 
 export type SessionManagerEvent =
@@ -75,14 +77,29 @@ function sendToClient(client: Client, message: ServerMessage): void {
   }
 }
 
-async function createSdkSession(): Promise<AgentSession> {
+async function createSdkSession(agentName?: string | null): Promise<AgentSession> {
+  // If agent specified, load its system prompt
+  let systemPromptContent: string | undefined;
+  if (agentName) {
+    const prompt = loadAgentSystemPromptByName(agentName, process.cwd());
+    if (prompt) {
+      systemPromptContent = prompt;
+      console.log(`[SessionManager] Using agent "${agentName}" system prompt`);
+    } else {
+      console.warn(`[SessionManager] Agent "${agentName}" has no SYSTEM.md, using default`);
+    }
+  }
+  
+  const loaderOpts: any = { cwd: process.cwd() };
+  if (systemPromptContent) {
+    loaderOpts.systemPromptOverride = () => systemPromptContent!;
+  }
+  
   const { session } = await createAgentSession({
     sessionManager: PiSessionManager.inMemory(),
     authStorage: AuthStorage.create(),
     modelRegistry: new ModelRegistry(AuthStorage.create()),
-    resourceLoader: new DefaultResourceLoader({
-      cwd: process.cwd(),
-    }),
+    resourceLoader: new DefaultResourceLoader(loaderOpts),
   });
   return session;
 }
@@ -100,7 +117,7 @@ export const sessionManagerMachine = setup({
     events: {} as SessionManagerEvent,
   },
   actors: {
-    createSdkSession: fromPromise(createSdkSession),
+    createSdkSession: fromPromise(({ input }: { input: { agent?: string } }) => createSdkSession(input.agent)),
   },
 }).createMachine({
   id: 'session-manager',
@@ -110,6 +127,7 @@ export const sessionManagerMachine = setup({
     clients: new Map(),
     maxConversations: 20,
     pendingClientId: null,
+    pendingAgent: null,
   },
   states: {
     ready: {
@@ -166,6 +184,7 @@ export const sessionManagerMachine = setup({
           actions: [assign(({ context, event }) => ({
             ...context,
             pendingClientId: event.clientId,
+            pendingAgent: event.agent ?? null,
           }))],
         },
         DISPOSE_CONVERSATION: {
@@ -257,6 +276,7 @@ export const sessionManagerMachine = setup({
     creatingConversation: {
       invoke: {
         src: 'createSdkSession',
+        input: ({ context }) => ({ agent: context.pendingAgent ?? undefined }),
         onDone: {
           target: 'ready',
           actions: [assign(({ context, event }) => {
@@ -276,7 +296,7 @@ export const sessionManagerMachine = setup({
               session,
               title: 'New Chat',
               clientIds: new Set([clientId]),
-              agent: null,
+              agent: context.pendingAgent,
               createdAt: new Date(),
             };
             
@@ -320,7 +340,7 @@ export const sessionManagerMachine = setup({
                 id,
                 title: conversation.title,
                 createdAt: conversation.createdAt.toISOString(),
-                agent: undefined,
+                agent: conversation.agent || undefined,
               };
               
               sendToClient(client, {
@@ -330,7 +350,7 @@ export const sessionManagerMachine = setup({
             }
             
             console.log(`[SessionManager] Conversation created: ${id}`);
-            return { ...context, conversations: newConversations, pendingClientId: null };
+            return { ...context, conversations: newConversations, pendingClientId: null, pendingAgent: null };
           })],
         },
         onError: {
@@ -346,7 +366,7 @@ export const sessionManagerMachine = setup({
                 });
               }
             }
-            return { ...context, pendingClientId: null };
+            return { ...context, pendingClientId: null, pendingAgent: null };
           })],
         },
       },

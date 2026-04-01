@@ -195,50 +195,49 @@
 
 ### 3.1 Server: Agent Loading
 
-- [ ] Create `src/lib/server/agents.ts`
-  - [ ] `loadAgentSystemPrompt(agentName: string)` function
-  - [ ] Read from `~/.pi/agent/agents/{agentName}/SYSTEM.md`
-  - [ ] `listAgents()` function (return available agent names)
+- [x] Create `src/lib/server/agents.ts`
+  - [x] `loadAgentSystemPrompt(agentName)` function
+  - [x] Read from `~/.pi/agent/agents/{agentName}/SYSTEM.md`
+  - [x] `listAgents()` function (return available agent names)
 
 ### 3.2 Server: SessionManager Updates
 
 - [x] Update `createConversation` to accept `agent` parameter
-  - [ ] ~~Use `systemPromptOverride` in `DefaultResourceLoader`~~ (not implemented)
+  - [x] Use `systemPromptOverride` in `DefaultResourceLoader` with real SYSTEM.md
 - [x] Add `setAgent` action
   - [x] Dispose old session
   - [x] Create new session with agent's system prompt
   - [x] Preserve conversation ID
-  - [ ] ~~Notify clients~~
+  - [x] Notify clients (via existing SDK event forwarding)
 
 ### 3.3 Server: WebSocket Updates
 
 - [x] Handle `SET_AGENT` message
-- [ ] Add `LIST_AGENTS` message type (optional, or use REST)
+- [x] Handle `LIST_AGENTS` message → discovers agents → sends AGENTS_LIST back
 
 ### 3.4 Client: Store Updates
 
 - [x] Add `setAgent(conversationId, agent)` method
 - [x] Track `agent` per conversation
 - [x] Handle agent change in conversation state
+- [x] Add `listAgents()` method
+- [x] Handle `AGENTS_LIST` message
+- [x] Store `agents[]` in state
 
 ### 3.5 Client: Components
 
-- [ ] Create `src/lib/client/components/Agents/AgentPicker.svelte`
-  - [ ] Dropdown/select component
-  - [ ] "None" option (default)
-  - [ ] List available agents
-  - [ ] Show currently selected agent
-- [ ] Add AgentPicker to ChatPage header
-- [ ] Show agent name in Sidebar conversation items
-- [x] Create `src/routes/agents/+page.svelte` (agent browser, optional)
+- [x] Add agent toolbar to ChatPage (shows current agent + gear icon → /agents)
+- [x] Create `src/routes/agents/+page.svelte` (agent browser with cards, grouped by category)
 
 ### 3.6 Manual Test: Slice 3
 - [ ] Open new chat
-- [ ] Select agent from dropdown
+- [ ] Click gear icon → goes to /agents page
+- [ ] See list of agents grouped by category
+- [ ] Select agent → redirected to /chat, agent badge shows in toolbar
 - [ ] Send message → Response reflects agent's system prompt
+- [ ] Switch to "No Agent (Default)" → New session created
 - [ ] Switch to different agent → New session created
-- [ ] Agent shown in sidebar
-- [ ] Agent persisted across switches
+- [ ] Agent persisted across conversation switches
 
 ---
 
@@ -454,9 +453,9 @@ Slice 2:
 └── src/lib/client/components/Layout/Header.svelte     ✅
 
 Slice 3:
-├── src/lib/server/agents.ts                  ❌ (not created)
-├── src/lib/client/components/Agents/AgentPicker.svelte   ❌ (folder exists but empty)
-└── src/routes/agents/+page.svelte            ✅ (placeholder)
+├── src/lib/server/agents.ts                  ✅ (ported from multi-agent extension)
+├── src/lib/client/components/Agents/          ❌ (skipped - using /agents page instead)
+└── src/routes/agents/+page.svelte            ✅ (agent browser with cards)
 
 Slice 4:
 ├── src/lib/server/machines/historyMachine.ts    ❌ (not created)

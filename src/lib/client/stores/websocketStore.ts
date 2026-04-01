@@ -27,6 +27,7 @@ interface WebSocketState {
   connecting: boolean;
   conversations: Conversation[];  // Array for better reactivity
   activeConversationId: string | null;
+  agents: import('$lib/shared/types/events').AgentInfo[];
   sessions: SessionInfo[];
   error: string | null;
 }
@@ -37,6 +38,7 @@ function createWebSocketStore() {
     connecting: false,
     conversations: [],
     activeConversationId: null,
+    agents: [],
     sessions: [],
     error: null,
   });
@@ -125,6 +127,10 @@ function createWebSocketStore() {
         
       case 'CONVERSATIONS_LIST':
         handleConversationsList(msg.conversations);
+        break;
+        
+      case 'AGENTS_LIST':
+        update(s => ({ ...s, agents: msg.agents }));
         break;
         
       case 'HISTORY_LOADED':
@@ -413,6 +419,10 @@ function createWebSocketStore() {
     send({ type: 'FORK_SESSION', sessionPath });
   }
   
+  function listAgents() {
+    send({ type: 'LIST_AGENTS' });
+  }
+  
   function clearError() {
     update(s => ({ ...s, error: null }));
   }
@@ -427,6 +437,7 @@ function createWebSocketStore() {
     switchConversation,
     disposeConversation,
     setAgent,
+    listAgents,
     loadHistory,
     forkSession,
     clearError,
@@ -448,5 +459,6 @@ export const activeConversationId = derived(wsStore, $s => $s.activeConversation
 export const activeConversation = derived(wsStore, $s => 
   $s.conversations.find(c => c.id === $s.activeConversationId)
 );
+export const agents = derived(wsStore, $s => $s.agents);
 export const sessions = derived(wsStore, $s => $s.sessions);
 export const error = derived(wsStore, $s => $s.error);

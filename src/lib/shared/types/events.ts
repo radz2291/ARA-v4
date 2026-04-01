@@ -58,6 +58,10 @@ export interface SetAgentMessage {
   agent: string | null;
 }
 
+export interface ListAgentsMessage {
+  type: 'LIST_AGENTS';
+}
+
 export interface LoadHistoryMessage {
   type: 'LOAD_HISTORY';
 }
@@ -74,6 +78,7 @@ export type ClientMessage =
   | SwitchConversationMessage
   | DisposeConversationMessage
   | SetAgentMessage
+  | ListAgentsMessage
   | LoadHistoryMessage
   | ForkSessionMessage;
 
@@ -104,6 +109,11 @@ export interface SdkEventMessage {
   event: import('./sdk').SdkEvent;
 }
 
+export interface AgentsListMessage {
+  type: 'AGENTS_LIST';
+  agents: AgentInfo[];
+}
+
 export interface HistoryLoadedMessage {
   type: 'HISTORY_LOADED';
   sessions: SessionInfo[];
@@ -125,9 +135,21 @@ export type ServerMessage =
   | ConversationCreatedMessage
   | ConversationDisposedMessage
   | ConversationsListMessage
+  | AgentsListMessage
   | SdkEventMessage
   | HistoryLoadedMessage
   | ErrorMessage;
+
+// ============================================================
+// AGENT INFO
+// ============================================================
+
+export interface AgentInfo {
+  name: string;
+  category: string;
+  description: string;
+  source: 'global' | 'project';
+}
 
 // ============================================================
 // SESSION INFO (for history)
