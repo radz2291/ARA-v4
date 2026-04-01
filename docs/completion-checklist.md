@@ -203,12 +203,12 @@
 ### 3.2 Server: SessionManager Updates
 
 - [x] Update `createConversation` to accept `agent` parameter
-  - [x] Use `systemPromptOverride` in `DefaultResourceLoader` with real SYSTEM.md
+  - [x] Agent system prompt injected via `before_agent_start` extension hook (not systemPromptOverride)
 - [x] Add `setAgent` action
-  - [x] Dispose old session
-  - [x] Create new session with agent's system prompt
-  - [x] Preserve conversation ID
-  - [x] Notify clients (via existing SDK event forwarding)
+  - [x] Metadata-only update — no session destruction
+  - [x] Updates mutable `agentRef` that `before_agent_start` reads per-turn
+  - [x] Conversation history fully preserved on agent switch
+  - [x] Notifies clients via `CONVERSATION_UPDATED` message
 
 ### 3.3 Server: WebSocket Updates
 
@@ -226,18 +226,24 @@
 
 ### 3.5 Client: Components
 
-- [x] Add agent toolbar to ChatPage (shows current agent + gear icon → /agents)
-- [x] Create `src/routes/agents/+page.svelte` (agent browser with cards, grouped by category)
+- [x] Add agent toolbar to ChatPage (shows current agent badge + gear icon → `/agents?mode=switch`)
+- [x] Create `src/routes/agents/+page.svelte` — dual-mode agent browser:
+  - [x] **Launch mode** (default): pick agent → `createConversation({ agent })` → new chat
+  - [x] **Switch mode** (via gear icon `?mode=switch`): pick agent → `setAgent()` → update current chat
+  - [x] Adaptive header: "Pick an Agent" vs "Switch Agent"
+  - [x] "Back to Chat" link only shown in switch mode
+  - [x] "No Agent (Default)" card only shown in switch mode
+  - [x] Agent cards grouped by category
 
 ### 3.6 Manual Test: Slice 3
-- [ ] Open new chat
-- [ ] Click gear icon → goes to /agents page
-- [ ] See list of agents grouped by category
-- [ ] Select agent → redirected to /chat, agent badge shows in toolbar
-- [ ] Send message → Response reflects agent's system prompt
-- [ ] Switch to "No Agent (Default)" → New session created
-- [ ] Switch to different agent → New session created
-- [ ] Agent persisted across conversation switches
+- [x] Navigate to /agents directly → see "Pick an Agent" header, no back link
+- [x] Click agent card → new conversation created with agent → redirected to /chat
+- [x] Agent badge shows in chat toolbar
+- [x] Send message → Response reflects agent's system prompt
+- [x] Click gear icon → /agents?mode=switch → "Switch Agent" header with back link
+- [x] Switch to different agent → Current chat agent changes, history preserved
+- [x] Switch to "No Agent (Default)" → Agent removed from current chat
+- [x] Agent persisted across conversation switches
 
 ---
 
@@ -453,9 +459,9 @@ Slice 2:
 └── src/lib/client/components/Layout/Header.svelte     ✅
 
 Slice 3:
-├── src/lib/server/agents.ts                  ✅ (ported from multi-agent extension)
+├── src/lib/server/agents.ts                  ✅ (ported from multi-agent extension, with caching)
 ├── src/lib/client/components/Agents/          ❌ (skipped - using /agents page instead)
-└── src/routes/agents/+page.svelte            ✅ (agent browser with cards)
+└── src/routes/agents/+page.svelte            ✅ (dual-mode: launch + switch agent browser)
 
 Slice 4:
 ├── src/lib/server/machines/historyMachine.ts    ❌ (not created)
