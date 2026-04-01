@@ -37,7 +37,7 @@
         {/if}
       </div>
       <a
-        href="/agents"
+        href="/agents?mode=switch"
         class="p-2 rounded-lg hover:bg-gray-700/50 text-gray-400 hover:text-gray-200 transition-colors"
         title="Change agent"
       >
