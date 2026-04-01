@@ -1,28 +1,21 @@
 <script lang="ts">
-  import { wsStore, activeConversation, connected } from '$lib/client/stores/websocketStore';
-  import { chatStore, isStreaming } from '$lib/client/stores/appStore';
+  import {
+    activeConversation,
+    connected,
+    isStreaming,
+    createConversation,
+    abort,
+  } from '$lib/client/stores/chatStore';
   import MessageList from '$lib/client/components/Chat/MessageList.svelte';
   import ChatInput from '$lib/client/components/Chat/ChatInput.svelte';
-  import TypingIndicator from '$lib/client/components/Chat/TypingIndicator.svelte';
   
   function handleNewChat() {
-    wsStore.createConversation();
+    createConversation();
   }
   
-  // Sync streaming state with chat machine
-  $effect(() => {
-    if ($activeConversation?.isStreaming && !$isStreaming) {
-      chatStore.streamingStart();
-    } else if (!$activeConversation?.isStreaming && $isStreaming) {
-      chatStore.streamingEnd();
-    }
-  });
-  
-  // Debug: log active conversation
-  $effect(() => {
-    const conv = $activeConversation;
-    console.log('[ChatPage] Active conversation:', conv?.id, 'messages:', conv?.messages?.length, 'isStreaming:', conv?.isStreaming);
-  });
+  function handleAbort() {
+    abort();
+  }
 </script>
 
 <div class="flex flex-col h-full">
@@ -51,12 +44,10 @@
     <!-- Messages Area -->
     <div class="flex-1 overflow-y-auto">
       <MessageList messages={$activeConversation.messages} />
-      <!-- Note: Typing indicator is handled inside Message.svelte when streaming -->
     </div>
     
     <!-- Input Area -->
     <ChatInput 
-      conversationId={$activeConversation.id}
       disabled={$activeConversation.isStreaming}
     />
   {:else if $connected}

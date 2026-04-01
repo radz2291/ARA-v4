@@ -1,13 +1,19 @@
 <script lang="ts">
-  import { wsStore } from '$lib/client/stores/websocketStore';
-  import { chatStore, inputText, isStreaming } from '$lib/client/stores/appStore';
+  import {
+    inputText,
+    isStreaming,
+    sendMessage,
+    setInput,
+    clearInput,
+    activeConversationId,
+    chatSnapshot,
+  } from '$lib/client/stores/chatStore';
   
   interface Props {
-    conversationId: string;
     disabled?: boolean;
   }
   
-  let { conversationId, disabled = false }: Props = $props();
+  let { disabled = false }: Props = $props();
   
   let textarea: HTMLTextAreaElement;
   
@@ -16,14 +22,14 @@
   
   function handleInput(e: Event) {
     const target = e.target as HTMLTextAreaElement;
-    chatStore.setInput(target.value);
+    setInput(target.value);
   }
   
   function handleSend() {
     if (!$inputText.trim() || disabled || $isStreaming) return;
     
-    wsStore.sendMessage(conversationId, $inputText.trim());
-    chatStore.clearInput();
+    sendMessage($inputText.trim());
+    clearInput();
     
     // Refocus textarea
     textarea?.focus();

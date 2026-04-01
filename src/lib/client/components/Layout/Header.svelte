@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { connected, connecting, error } from '$lib/client/stores/websocketStore';
+  import { connected, connecting, error } from '$lib/client/stores/chatStore';
   import type { Snippet } from 'svelte';
 
   interface Props {

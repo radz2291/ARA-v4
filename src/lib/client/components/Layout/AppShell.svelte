@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { wsStore, error } from '$lib/client/stores/websocketStore';
+  import { error, clearError, start, stop } from '$lib/client/stores/chatStore';
   import { initializeMachines, cleanupMachines } from '$lib/client/stores/appStore';
   import Sidebar from './Sidebar.svelte';
   import Header from './Header.svelte';
@@ -21,13 +21,13 @@
   
   onMount(() => {
     initializeMachines();
-    wsStore.connect();
+    start(); // chatMachine: starts actor + auto-connects
     
     checkMobile();
     window.addEventListener('resize', checkMobile);
     
     return () => {
-      wsStore.disconnect();
+      stop(); // chatMachine: disconnect + stop actor
       cleanupMachines();
       window.removeEventListener('resize', checkMobile);
     };
@@ -75,7 +75,7 @@
     </svg>
     <span class="text-sm">{$error}</span>
     <button 
-      onclick={() => wsStore.clearError()}
+      onclick={() => clearError()}
       class="text-red-400 hover:text-red-300 shrink-0"
       aria-label="Dismiss"
     >

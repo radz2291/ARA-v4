@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { wsStore, conversations, activeConversationId } from '$lib/client/stores/websocketStore';
+  import {
+    conversations,
+    activeConversationId,
+    createConversation,
+    switchConversation,
+    disposeConversation,
+  } from '$lib/client/stores/chatStore';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
   
@@ -12,7 +18,7 @@
   let currentPath = $derived($page?.url?.pathname || '/');
   
   function handleNewChat() {
-    wsStore.createConversation();
+    createConversation();
     if (currentPath !== '/chat') {
       goto('/chat');
     }
@@ -20,7 +26,7 @@
   }
   
   function handleSelect(id: string) {
-    wsStore.switchConversation(id);
+    switchConversation(id);
     if (currentPath !== '/chat') {
       goto('/chat');
     }
@@ -29,7 +35,7 @@
   
   function handleDelete(e: Event, convId: string) {
     e.stopPropagation();
-    wsStore.disposeConversation(convId);
+    disposeConversation(convId);
   }
   
   function isActive(path: string) {
@@ -106,6 +112,9 @@
             <div 
               class="group relative flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors {$activeConversationId === conv.id ? 'bg-gray-800 text-white' : 'text-gray-300 hover:bg-gray-800'}"
               onclick={() => handleSelect(conv.id)}
+              role="button"
+              tabindex="0"
+              onkeydown={(e) => e.key === 'Enter' && handleSelect(conv.id)}
             >
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />

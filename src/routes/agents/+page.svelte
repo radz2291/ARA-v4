@@ -2,10 +2,10 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { wsStore, agents, activeConversationId } from '$lib/client/stores/websocketStore';
+  import { agents, activeConversationId, listAgents, createConversation, setAgent } from '$lib/client/stores/chatStore';
 
   onMount(() => {
-    wsStore.listAgents();
+    listAgents();
   });
 
   // Determine mode from URL
@@ -26,12 +26,12 @@
       // Switch agent on current conversation
       const convId = $activeConversationId;
       if (convId) {
-        wsStore.setAgent(convId, agentName);
+        setAgent(convId, agentName);
       }
       goto('/chat');
     } else {
       // Always create a fresh conversation with this agent
-      wsStore.createConversation({ agent: agentName ?? undefined });
+      createConversation(agentName ?? undefined);
       goto('/chat');
     }
   }
@@ -112,7 +112,7 @@
                 <div class="flex items-center gap-4">
                   <div class="w-12 h-12 rounded-xl bg-ara-600/20 flex items-center justify-center group-hover:bg-ara-600/30 transition-colors shrink-0">
                     <svg class="w-6 h-6 text-ara-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2  2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
                     </svg>
                   </div>
                   <div class="min-w-0">

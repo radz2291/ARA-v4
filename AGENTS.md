@@ -1,245 +1,276 @@
-# ARA-v4 Development Instructions
+# Universal Actor-System Development Guidelines (v1)
 
-This file defines the rules and patterns for working on ARA-v4 (Advanced Resolution Agent).
-Read this completely before making any code changes.
+This document defines the architectural principles, rules, and patterns for building scalable, event-driven systems using actors (state machines).
 
----
-
-## 1. Architecture Overview
-
-```
-Single-process SvelteKit app
-├── HTTP server (port 3000) — serves UI via SvelteKit routes
-└── WebSocket server (port 8080) — real-time bidirectional communication
-
-Client ↔ WebSocket ↔ SessionManagerMachine ↔ Pi SDK
-```
-
-**Ports**: HTTP=3000, WS=8080. Localhost only.
-
-**Tech stack**: SvelteKit + Svelte 5, XState v5, TailwindCSS 3, Pi SDK, ws
+These rules are **project-agnostic** and apply to any system (UI apps, backends, agent systems, automation pipelines).
 
 ---
 
-## 2. XState-First Rule (CRITICAL)
+## 1. Core Philosophy
 
-> **All client state lives in XState machines. Svelte stores are thin read-only projections.**
+> Systems are not collections of functions.
+> Systems are **networks of actors reacting to events over time**.
 
-When you need state:
-1. Add it to the appropriate machine's context
-2. Add actions/guards that mutate it
-3. Add events that trigger those actions
-4. Create a thin derived store projection if components need it
-5. Components NEVER hold business logic state in `writable()` stores
+An **actor**:
 
-**Machine ownership:**
-- `chatMachine` — conversations, messages, streaming, agents, active conversation
-- `appMachine` — theme, sidebar, mobile drawer, initialization
-- `sessionManagerMachine` (server) — SDK sessions, clients, conversations
-
-**Forbidden patterns:**
-- ❌ `writable()` with business logic inside
-- ❌ Handle SDK events in stores (parse in machine actions instead)
-- ❌ Duplicated state in both machine and store
-- ❌ Smart stores with `update()` callbacks doing business logic
-
-**Required patterns:**
-- ✅ Machine actions own all mutations
-- ✅ Stores are `derived()` projections: `derived(machineStore, $s => $s.context.field)`
-- ✅ Components send events to machines, machines transition, UI reacts
-- ✅ Reading a machine's definition = understanding the full behavior of that domain
+* owns its own state
+* reacts to events
+* can send events to other actors
+* runs independently
 
 ---
 
-## 3. File Organization
+## 2. Actor-First Architecture (CRITICAL)
 
-```
-src/
-├── lib/
-│   ├── server/
-│   │   ├── agents.ts                          # Agent discovery + SYSTEM.md loading
-│   │   ├── websocket.ts                       # WS handler, routes messages to machine
-│   │   └── machines/
-│   │       └── sessionManagerMachine.ts        # THE server state machine
-│   ├── client/
-│   │   ├── machines/
-│   │   │   ├── chatMachine.ts                 # Chat state (conversations, messages, agents)
-│   │   │   ├── appMachine.ts                  # App shell state (theme, sidebar)
-│   │   │   └── index.ts                       # Re-exports
-│   │   ├── stores/
-│   │   │   ├── chatStore.ts                   # Thin projection of chatMachine
-│   │   │   ├── appStore.ts                    # Thin projection of appMachine
-│   │   │   └── transportStore.ts              # Dumb WS transport only
-│   │   ├── components/
-│   │   │   ├── Chat/                          # ChatPage, Message, ChatInput, etc.
-│   │   │   └── Layout/                        # AppShell, Header, Sidebar
-│   │   └── utils.ts                           # Shared helpers (if needed)
-│   └── shared/
-│       └── types/
-│           ├── events.ts                      # ClientMessage, ServerMessage, AgentInfo
-│           ├── sdk.ts                          # SdkEvent union
-│           ├── conversation.ts                # Conversation, DisplayMessage types
-│           └── index.ts                       # Re-exports
-├── routes/
-│   ├── +layout.svelte                         # AppShell wrapper
-│   ├── +page.svelte                           # Redirect to /chat
-│   ├── chat/+page.svelte                      # Chat view
-│   ├── agents/+page.svelte                    # Agent browser (dual-mode: launch/switch)
-│   ├── history/+page.svelte                   # Session history (Slice 4)
-│   ├── library/+page.svelte                   # Library (placeholder)
-│   └── settings/+page.svelte                  # Settings (placeholder)
-└── hooks.server.ts                            # WS server init on startup
+> Every domain is modeled as an actor.
+
+### Rules
+
+* Each domain = one actor
+* Actors are isolated (no shared mutable state)
+* Communication happens only via events
+* Actors can spawn child actors
+
+### Example hierarchy
+
+```id="m2a1"
+RootActor
+ ├── DomainActorA
+ │     ├── ChildActorA1
+ │     └── ChildActorA2
+ └── DomainActorB
 ```
 
-### File ownership rules
+---
 
-| File | Owns | Does NOT own |
-|------|------|-------------|
-| `transportStore.ts` | WS connect/send/receive raw JSON | Business logic, state |
-| `chatMachine.ts` | ALL chat state + transitions | WebSocket transport |
-| `chatStore.ts` | Thin projections of chatMachine | Business logic |
-| `appMachine.ts` | Theme, sidebar, mobile drawer | Chat state |
-| `appStore.ts` | Thin projections of appMachine | Business logic |
-| `sessionManagerMachine.ts` | Server-side sessions, clients | Client state |
-| `websocket.ts` | Message routing (client msg → machine event) | State |
+## 3. Determinism Rule (CRITICAL)
+
+> A system must be fully understandable from its event flow.
+
+### Forbidden
+
+* ❌ Global mutable state
+* ❌ Hidden variables outside actors
+* ❌ Side effects that change logic unpredictably
+
+### Required
+
+* ✅ All state inside actor context
+* ✅ All changes triggered by events
+* ✅ Same input → same output
 
 ---
 
-## 4. WebSocket Protocol
+## 4. Event-Driven Model
 
-All messages are JSON. Types defined in `src/lib/shared/types/events.ts`.
+> Events are the only way state changes.
 
-### Client → Server
+### Event structure
 
-| Type | Purpose |
-|------|---------|
-| `CREATE_CONVERSATION` | Start new chat (optional `agent`, `thinkingLevel`) |
-| `SEND_MESSAGE` | User message to active conversation |
-| `ABORT` | Cancel streaming response |
-| `SWITCH_CONVERSATION` | Change active conversation |
-| `DISPOSE_CONVERSATION` | Delete a conversation |
-| `SET_AGENT` | Change agent on existing conversation |
-| `LIST_AGENTS` | Request agent discovery |
-| `LOAD_HISTORY` | Request session history |
+* Named clearly (UPPER_SNAKE_CASE)
+* Represent intent, not implementation
 
-### Server → Client
+Examples:
 
-| Type | Purpose |
-|------|---------|
-| `CONVERSATION_CREATED` | New conversation with summary |
-| `CONVERSATION_DISPOSED` | Conversation removed |
-| `CONVERSATIONS_LIST` | All conversations (on reconnect) |
-| `CONVERSATION_UPDATED` | Agent changed on conversation |
-| `SDK_EVENT` | Streaming SDK event (message, tool, thinking) |
-| `AGENTS_LIST` | Discovered agents |
-| `HISTORY_LOADED` | Past sessions |
-| `ERROR` | Server error |
+* `CREATE_ITEM`
+* `PROCESS_STARTED`
+* `ERROR_OCCURRED`
+
+### Rules
+
+* Events must be explicit
+* No implicit state changes
+* Avoid “magic behavior”
 
 ---
 
-## 5. Agent System
+## 5. State Ownership
 
-### How agents work
+> Each piece of state has exactly one owner.
 
-Agent switching is **metadata-only**. The session is never recreated.
+### Rules
 
-1. Each SDK session gets a `before_agent_start` extension that closes over a mutable `agentRef`
-2. `SET_AGENT` just updates `agentRef.current` — takes effect on next prompt
-3. Before each turn, the extension reads `agentRef.current`, loads `SYSTEM.md`, injects into system prompt
-4. Conversation history is fully preserved across agent switches
-
-### Agent discovery
-
-`src/lib/server/agents.ts` scans:
-- `~/.pi/agent/agents/{category}/{name}/AGENT.yaml` + `SYSTEM.md` (global)
-- `.pi/agents/{category}/{name}/AGENT.yaml` + `SYSTEM.md` (project)
-
-Results are cached per `cwd`. Call `invalidateAgentCache()` after filesystem changes.
-
-### Agents page (/agents)
-
-Dual-mode:
-- **Launch** (default): direct nav → pick agent → `createConversation({ agent })` → new chat
-- **Switch** (`?mode=switch`): from gear icon → pick agent → `setAgent(convId, agent)` → back to chat
+* State belongs to a single actor
+* Other actors must request changes via events
+* No duplicated state across actors
 
 ---
 
-## 6. UI/UX Patterns
+## 6. Immutability Rule
 
-### Color palette
-Custom Tailwind color `ara` (sky-blue: ara-100 through ara-900). Use `ara-600` for primary actions, `ara-400` for accents.
+> State must be updated immutably.
 
-### Sidebar
-- Chat titles only, no agent names
-- Routes: `/chat`, `/agents`, `/history`, `/library`, `/settings`
-- Active route highlighted
+### Forbidden
 
-### Agent toolbar (ChatPage)
-- Shows current agent badge (or "Default")
-- Gear icon links to `/agents?mode=switch`
+* ❌ Direct mutation of objects, arrays, Map, Set
 
-### Component patterns
-- Use Svelte 5 runes (`$props`, `$derived`, `$effect`)
-- XState integration via subscribe + writable stores (not `useMachine`)
-- Auto-scroll on new messages
-- Responsive: sidebar collapses to drawer on mobile (<768px)
+### Required
+
+* ✅ Create new copies on update
 
 ---
 
-## 7. Naming Conventions
+## 7. Side Effects Rule
 
-| Category | Convention | Example |
-|----------|-----------|---------|
-| Machine files | `{domain}Machine.ts` | `chatMachine.ts` |
-| Store files | `{domain}Store.ts` | `chatStore.ts` |
-| Events | UPPER_SNAKE_CASE | `SEND_MESSAGE`, `CONVERSATION_CREATED` |
-| Machine context fields | camelCase | `activeConversationId`, `isStreaming` |
-| Component files | PascalCase.svelte | `ChatPage.svelte`, `MessageList.svelte` |
-| Server message types | Past tense or noun | `CONVERSATION_CREATED`, `AGENTS_LIST` |
-| Client message types | Imperative | `CREATE_CONVERSATION`, `SEND_MESSAGE` |
-| Action names in machines | verbNoun | `setTheme`, `clearInput`, `selectConversation` |
-| Guard names in machines | has/is prefix | `hasInput`, `isStreaming` |
+> State transitions must be pure.
 
----
+### Forbidden
 
-## 8. Server-Side Patterns
+* ❌ API calls inside state updates
+* ❌ Logging mixed with mutation
+* ❌ IO operations inside pure logic
 
-### sessionManagerMachine
+### Required
 
-Single machine manages everything on the server:
-- Client connections (register/unregister)
-- SDK sessions (create/dispose/subscribe)
-- Message forwarding (client → SDK prompt → SDK events → client broadcast)
-- Agent metadata (per conversation)
+* ✅ Separate effects from state updates
 
-### Extensions via Pi SDK
+Pattern:
 
-When creating SDK sessions, pass `extensionFactories` to `DefaultResourceLoader`:
-```typescript
-new DefaultResourceLoader({
-  cwd: process.cwd(),
-  extensionFactories: [myExtension],
-});
+```id="ex1"
+assign(updateState),
+effect(doSomething)
 ```
 
-Use `before_agent_start` hook for per-turn system prompt injection. Never use `systemPromptOverride` for dynamic agent switching.
+---
+
+## 8. Actor Communication
+
+> Actors communicate only via events.
+
+### Rules
+
+* No direct state access between actors
+* No shared references
+* Parent ↔ child via messaging only
 
 ---
 
-## 9. Git Conventions
+## 9. External Systems Integration
 
-- One commit per logical change
-- Format: `type: description` (feat/fix/refactor/docs)
-- TypeScript must compile clean before commit (`npx svelte-check`)
-- Update `docs/completion-checklist.md` after slice completion
+> External systems are treated as event sources.
+
+Examples:
+
+* APIs
+* SDKs
+* Databases
+* WebSockets
+
+### Pattern
+
+```id="flow1"
+External System → Adapter → Event → Actor → State → Effect
+```
+
+### Rules
+
+* Convert external data into events
+* Never leak external logic into actors
+* Handle cleanup explicitly
 
 ---
 
-## 10. Before Making Changes Checklist
+## 10. Lifecycle Management
 
-Before writing any code, verify:
-1. Does this state belong in a machine? (If yes → machine context + actions)
-2. Does this require a new event type? (If yes → add to `events.ts`)
-3. Is this a server or client concern? (Never mix)
-4. Does the machine definition tell the full story? (If not, you're putting logic in the wrong place)
-5. After changes: `npx svelte-check --tsconfig ./tsconfig.json` must pass with 0 errors
+> Every actor has a lifecycle.
+
+Common states:
+
+* `idle`
+* `active`
+* `processing`
+* `error`
+* `terminated`
+
+### Rules
+
+* Actors must handle cleanup
+* Subscriptions must be disposed
+* No orphan processes
+
+---
+
+## 11. Separation of Concerns
+
+> Each layer has a single responsibility.
+
+### Typical layers
+
+| Layer     | Responsibility       |
+| --------- | -------------------- |
+| Actors    | State + logic        |
+| Transport | Message passing      |
+| UI        | Rendering only       |
+| Adapters  | External integration |
+
+---
+
+## 12. UI Integration (if applicable)
+
+> UI is a projection of state.
+
+### Rules
+
+* UI does not own business logic
+* UI sends events to actors
+* UI reacts to state changes
+
+---
+
+## 13. Naming Conventions
+
+| Category     | Convention       |
+| ------------ | ---------------- |
+| Actors       | `{domain}Actor`  |
+| Events       | UPPER_SNAKE_CASE |
+| State fields | camelCase        |
+| Actions      | verbNoun         |
+| Guards       | is/has prefix    |
+
+---
+
+## 14. Anti-Patterns
+
+### Avoid at all cost
+
+* ❌ God objects (one actor doing everything)
+* ❌ Hidden mutable state
+* ❌ Tight coupling between domains
+* ❌ Business logic in UI or transport
+* ❌ Implicit side effects
+
+---
+
+## 15. Design Checklist
+
+Before implementing:
+
+1. What are the actors?
+2. What events exist?
+3. Who owns each piece of state?
+4. How do actors communicate?
+5. Where do side effects live?
+6. Can this system be replayed deterministically?
+
+If unclear → redesign.
+
+---
+
+## 16. Mental Model
+
+Think of your system as:
+
+* A **living system**
+* Actors = organs
+* Events = signals
+* State = memory
+* Effects = actions
+
+---
+
+## Final Principle
+
+> If you cannot trace a behavior through:
+> **Event → Actor → State → Effect**
+>
+> then the system is incorrectly designed.
