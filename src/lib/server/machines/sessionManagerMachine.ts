@@ -2,6 +2,10 @@
  * Session Manager Machine
  * 
  * Core orchestration machine that manages SDK sessions and client connections.
+ * 
+ * Agent switching is metadata-only — no session disposal.
+ * Agent system prompts are injected per-turn via the before_agent_start extension hook,
+ * matching the pattern used in the multi-agent extension.
  */
 
 import { setup, assign, fromPromise } from 'xstate';
@@ -12,6 +16,8 @@ import {
   ModelRegistry,
   DefaultResourceLoader,
   type AgentSession,
+  type ExtensionAPI,
+  type BeforeAgentStartEvent,
 } from '@mariozechner/pi-coding-agent';
 import type { WebSocket } from 'ws';
 import type { ServerMessage, ConversationSummary, SdkEvent } from '$lib/shared/types';
@@ -54,7 +60,7 @@ export type SessionManagerEvent =
   | { type: 'SET_AGENT'; conversationId: string; agent: string | null };
 
 // ============================================================
-// HELPERS (outside machine for simplicity)
+// HELPERS
 // ============================================================
 
 function broadcastToClients(
@@ -77,27 +83,67 @@ function sendToClient(client: Client, message: ServerMessage): void {
   }
 }
 
-async function createSdkSession(agentName?: string | null): Promise<AgentSession> {
-  // If agent specified, load its system prompt
-  let systemPromptContent: string | undefined;
-  if (agentName) {
-    const prompt = loadAgentSystemPromptByName(agentName, process.cwd());
-    if (prompt) {
-      systemPromptContent = prompt;
-      console.log(`[SessionManager] Using agent "${agentName}" system prompt (${prompt.length} chars)`);
-    } else {
-      console.warn(`[SessionManager] Agent "${agentName}" has no SYSTEM.md, using default`);
-    }
+// ============================================================
+// AGENT SYSTEM PROMPT INJECTION
+// ============================================================
+
+/**
+ * Map of conversation ID → agent name.
+ * Shared mutable ref that the before_agent_start extension reads each turn.
+ * Updated by SET_AGENT without touching the session.
+ */
+const conversationAgents = new Map<string, string | null>();
+
+// ============================================================
+// SESSION CREATION
+// ============================================================
+
+/**
+ * Create an SDK session with an optional agent.
+ * 
+ * The agent's system prompt is injected via before_agent_start extension,
+ * NOT via systemPromptOverride. This means:
+ *   - The session is never destroyed when switching agents
+ *   - The agent's personality takes effect on the NEXT turn
+ *   - Conversation history is fully preserved
+ */
+async function createSdkSession(agentName?: string | null, conversationId?: string): Promise<AgentSession> {
+  // Capture the agent name in a closure that the extension can read each turn.
+  // This is a mutable ref — SET_AGENT updates it without recreating the session.
+  const agentRef = { current: agentName ?? null };
+  
+  // If we know the conversationId, register the agent ref
+  if (conversationId) {
+    conversationAgents.set(conversationId, agentName ?? null);
   }
   
-  const loaderOpts = {
-    cwd: process.cwd(),
-    systemPromptOverride: systemPromptContent
-      ? ((_base: string | undefined) => systemPromptContent!)
-      : undefined,
+  // Create extension factory that closes over the agent ref
+  const agentExtensionFactory = (pi: ExtensionAPI): void => {
+    pi.on('before_agent_start', (event: BeforeAgentStartEvent) => {
+      const currentAgent = agentRef.current;
+      
+      if (!currentAgent) {
+        return {}; // No agent — use default system prompt
+      }
+      
+      const systemPrompt = loadAgentSystemPromptByName(currentAgent, process.cwd());
+      if (!systemPrompt) {
+        console.warn(`[SessionManager] Agent "${currentAgent}" has no SYSTEM.md, using default`);
+        return {};
+      }
+      
+      console.log(`[SessionManager] Injecting agent "${currentAgent}" system prompt (${systemPrompt.length} chars)`);
+      
+      return {
+        systemPrompt: `${event.systemPrompt}\n\n---\n\n# Agent: ${currentAgent}\n\n${systemPrompt}`,
+      };
+    });
   };
   
-  const loader = new DefaultResourceLoader(loaderOpts);
+  const loader = new DefaultResourceLoader({
+    cwd: process.cwd(),
+    extensionFactories: [agentExtensionFactory],
+  });
   await loader.reload();
   
   const { session } = await createAgentSession({
@@ -106,7 +152,23 @@ async function createSdkSession(agentName?: string | null): Promise<AgentSession
     modelRegistry: new ModelRegistry(AuthStorage.create()),
     resourceLoader: loader,
   });
+  
+  // Store the agentRef on the session so SET_AGENT can update it later
+  (session as any)._araAgentRef = agentRef;
+  
   return session;
+}
+
+/**
+ * Update the agent for an existing session without recreating it.
+ * Updates the mutable ref that before_agent_start reads each turn.
+ */
+function updateSessionAgent(session: AgentSession, agentName: string | null): void {
+  const agentRef = (session as any)._araAgentRef;
+  if (agentRef) {
+    agentRef.current = agentName;
+    console.log(`[SessionManager] Updated session agent ref to "${agentName}"`);
+  }
 }
 
 // Store reference to context for SDK event forwarding
@@ -198,6 +260,7 @@ export const sessionManagerMachine = setup({
             const conv = context.conversations.get(event.conversationId);
             if (conv) {
               conv.session.dispose();
+              conversationAgents.delete(event.conversationId);
               broadcastToClients(context.clients, conv.clientIds, {
                 type: 'CONVERSATION_DISPOSED',
                 conversationId: event.conversationId,
@@ -215,7 +278,7 @@ export const sessionManagerMachine = setup({
           actions: [({ context, event }) => {
             const conv = context.conversations.get(event.conversationId);
             if (conv && !conv.session.isStreaming) {
-              console.log(`[SessionManager] Sending message to ${event.conversationId}`);
+              console.log(`[SessionManager] Sending message to ${event.conversationId}${conv.agent ? ` (agent: ${conv.agent})` : ''}`);
               conv.session.prompt(event.text, { images: event.images });
             }
           }],
@@ -249,41 +312,29 @@ export const sessionManagerMachine = setup({
             const conv = context.conversations.get(event.conversationId);
             if (!conv) return;
             
-            console.log(`[SessionManager] Setting agent to "${event.agent}" for ${event.conversationId}`);
+            const prevAgent = conv.agent;
+            const newAgent = event.agent;
             
-            // Create new session BEFORE disposing the old one
-            createSdkSession(event.agent)
-              .then(session => {
-                session.subscribe((sdkEvent) => {
-                  broadcastToClients(context.clients, conv.clientIds, {
-                    type: 'SDK_EVENT',
-                    conversationId: event.conversationId,
-                    event: sdkEvent as SdkEvent,
-                  });
-                });
-                
-                // Swap: dispose old, set new
-                conv.session.dispose();
-                conv.session = session;
-                conv.agent = event.agent;
-                
-                // Notify clients that the agent was updated
-                broadcastToClients(context.clients, conv.clientIds, {
-                  type: 'CONVERSATION_UPDATED',
-                  conversationId: event.conversationId,
-                  agent: event.agent,
-                });
-                
-                console.log(`[SessionManager] Agent set to "${event.agent}" for ${event.conversationId}`);
-              })
-              .catch(error => {
-                console.error(`[SessionManager] Failed to set agent:`, error);
-                broadcastToClients(context.clients, conv.clientIds, {
-                  type: 'ERROR',
-                  message: `Failed to set agent: ${error}`,
-                  conversationId: event.conversationId,
-                });
-              });
+            console.log(`[SessionManager] Setting agent from "${prevAgent}" to "${newAgent}" for ${event.conversationId}`);
+            
+            // Update the agent metadata on the conversation
+            conv.agent = newAgent;
+            
+            // Update the mutable ref that the before_agent_start extension reads
+            // This takes effect on the NEXT prompt call — no session recreation needed
+            updateSessionAgent(conv.session, newAgent);
+            
+            // Update the global conversation agents map
+            conversationAgents.set(event.conversationId, newAgent);
+            
+            // Notify clients immediately
+            broadcastToClients(context.clients, conv.clientIds, {
+              type: 'CONVERSATION_UPDATED',
+              conversationId: event.conversationId,
+              agent: newAgent,
+            });
+            
+            console.log(`[SessionManager] Agent set to "${newAgent}" for ${event.conversationId} — takes effect on next message`);
           }],
         },
       },
@@ -305,7 +356,10 @@ export const sessionManagerMachine = setup({
             
             const id = crypto.randomUUID();
             
-            // Create conversation first
+            // Register the conversation agent mapping
+            conversationAgents.set(id, context.pendingAgent);
+            
+            // Create conversation
             const conversation: Conversation = {
               id,
               session,
@@ -318,7 +372,7 @@ export const sessionManagerMachine = setup({
             const newConversations = new Map(context.conversations);
             newConversations.set(id, conversation);
             
-            // Subscribe to SDK events - use newConversations to get the conversation
+            // Subscribe to SDK events
             session.subscribe((sdkEvent) => {
               const conv = newConversations.get(id);
               if (conv) {
@@ -364,7 +418,7 @@ export const sessionManagerMachine = setup({
               });
             }
             
-            console.log(`[SessionManager] Conversation created: ${id}`);
+            console.log(`[SessionManager] Conversation created: ${id}${context.pendingAgent ? ` (agent: ${context.pendingAgent})` : ''}`);
             return { ...context, conversations: newConversations, pendingClientId: null, pendingAgent: null };
           })],
         },

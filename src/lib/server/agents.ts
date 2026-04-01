@@ -6,7 +6,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { load as loadYaml } from 'js-yaml';
 import { getAgentDir } from '@mariozechner/pi-coding-agent';
 
@@ -34,6 +34,13 @@ export interface AgentInfo {
   basePath: string;
   systemPath: string | undefined;
 }
+
+// ============================================================
+// AGENT CACHE
+// ============================================================
+
+let cachedAgents: AgentInfo[] | null = null;
+let cachedCwd: string | null = null;
 
 // ============================================================
 // AGENT DISCOVERY
@@ -134,8 +141,12 @@ function loadAgent(agentPath: string, source: AgentInfo['source']): AgentInfo | 
 /**
  * Discover all agents from global and project locations.
  * Project agents override global agents with the same name.
+ * Results are cached per cwd.
  */
 export function discoverAgents(cwd: string): AgentInfo[] {
+  // Return cache if same cwd
+  if (cachedAgents && cachedCwd === cwd) return cachedAgents;
+
   const agents: AgentInfo[] = [];
   const seenNames = new Set<string>();
 
@@ -163,11 +174,20 @@ export function discoverAgents(cwd: string): AgentInfo[] {
     }
   }
 
+  cachedAgents = agents;
+  cachedCwd = cwd;
   return agents;
+}
+
+/** Invalidate the agent cache (e.g., after agent directories change) */
+export function invalidateAgentCache(): void {
+  cachedAgents = null;
+  cachedCwd = null;
 }
 
 /**
  * Load SYSTEM.md content for an agent by name.
+ * Uses cached discoverAgents for the lookup.
  */
 export function loadAgentSystemPromptByName(agentName: string, cwd: string): string | null {
   const agents = discoverAgents(cwd);
