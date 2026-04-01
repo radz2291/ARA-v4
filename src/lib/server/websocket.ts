@@ -7,11 +7,13 @@
 import type { WebSocket } from 'ws';
 import { createActor, type ActorRefFrom } from 'xstate';
 import { sessionManagerMachine } from './machines/sessionManagerMachine';
+import { historyMachine, type SessionInfoLocal } from './machines/historyMachine';
 import type { ClientMessage } from '$lib/shared/types';
 import { discoverAgents } from './agents';
 
-// Global session manager actor
+// Global actors
 let sessionManagerActor: ActorRefFrom<typeof sessionManagerMachine> | null = null;
+let historyActor: ActorRefFrom<typeof historyMachine> | null = null;
 
 /**
  * Get or create the session manager actor.
@@ -23,6 +25,19 @@ export function getSessionManager(): ActorRefFrom<typeof sessionManagerMachine> 
     console.log('[WebSocket] SessionManagerMachine started');
   }
   return sessionManagerActor;
+}
+
+/**
+ * Get or create the history actor.
+ * Subscribes to state changes and sends results back to requesting client.
+ */
+function getHistoryActor(): ActorRefFrom<typeof historyMachine> {
+  if (!historyActor) {
+    historyActor = createActor(historyMachine);
+    historyActor.start();
+    console.log('[WebSocket] HistoryMachine started');
+  }
+  return historyActor;
 }
 
 /**
@@ -132,7 +147,7 @@ function routeMessage(
       break;
       
     case 'LOAD_HISTORY':
-      console.log('[WebSocket] LOAD_HISTORY not yet implemented');
+      handleLoadHistory(clientId, sessionManager);
       break;
       
     case 'FORK_SESSION':
@@ -168,9 +183,77 @@ function handleListAgents(
 }
 
 /**
+ * Handle LOAD_HISTORY: load session history via historyMachine and send back.
+ */
+function handleLoadHistory(
+  clientId: string,
+  sessionManager: ActorRefFrom<typeof sessionManagerMachine>
+) {
+  const actor = getHistoryActor();
+  const snapshot = sessionManager.getSnapshot();
+  const client = snapshot.context.clients.get(clientId);
+  
+  if (!client || client.ws.readyState !== 1) return;
+  
+  // Subscribe to one response, then unsubscribe
+  const subscription = actor.subscribe((state) => {
+    if (state.matches('loaded') && state.context.sessions.length >= 0) {
+      subscription.unsubscribe();
+      client.ws.send(JSON.stringify({
+        type: 'HISTORY_LOADED',
+        sessions: state.context.sessions.map((s: SessionInfoLocal) => ({
+          id: s.id,
+          path: s.path,
+          firstMessage: s.firstMessage,
+          messageCount: s.messageCount,
+          cwd: s.cwd,
+          timestamp: s.timestamp,
+        })),
+      }));
+      console.log(`[WebSocket] Sent ${state.context.sessions.length} history sessions to client ${clientId}`);
+    }
+    
+    if (state.matches('error')) {
+      subscription.unsubscribe();
+      client.ws.send(JSON.stringify({
+        type: 'ERROR',
+        message: state.context.error ?? 'Failed to load history',
+      }));
+    }
+  });
+  
+  // If already loaded, send immediately (the subscribe above will fire on next change,
+  // but we may already have data)
+  const current = actor.getSnapshot();
+  if (current.matches('loaded')) {
+    subscription.unsubscribe();
+    client.ws.send(JSON.stringify({
+      type: 'HISTORY_LOADED',
+      sessions: current.context.sessions.map((s: SessionInfoLocal) => ({
+        id: s.id,
+        path: s.path,
+        firstMessage: s.firstMessage,
+        messageCount: s.messageCount,
+        cwd: s.cwd,
+        timestamp: s.timestamp,
+      })),
+    }));
+    return;
+  }
+  
+  // Trigger load
+  actor.send({ type: 'LOAD_SESSIONS' });
+}
+
+/**
  * Cleanup function for server shutdown.
  */
 export function shutdown() {
+  if (historyActor) {
+    historyActor.stop();
+    historyActor = null;
+    console.log('[WebSocket] HistoryMachine stopped');
+  }
   if (sessionManagerActor) {
     sessionManagerActor.stop();
     sessionManagerActor = null;
