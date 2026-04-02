@@ -2,10 +2,20 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { agents, activeConversationId, listAgents, createConversation, setAgent } from '$lib/client/stores/chatStore';
+  import { agents, activeConversationId, connected, listAgents, createConversation, setAgent } from '$lib/client/stores/chatStore';
 
   onMount(() => {
     listAgents();
+
+    // If not connected yet, retry when connection is established
+    const unsub = connected.subscribe(($connected) => {
+      if ($connected) {
+        // Small delay to let WS transport stabilize
+        setTimeout(() => listAgents(), 200);
+      }
+    });
+
+    return unsub;
   });
 
   // Determine mode from URL
