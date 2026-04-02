@@ -5,27 +5,33 @@
 
   let loading = $state(true);
 
+  let unsub: (() => void) | null = null;
+  let loadingTimeout: ReturnType<typeof setTimeout> | null = null;
+
   onMount(() => {
     if ($connected) {
       loadHistory();
-      // Watch for sessions to load
+
       let handled = false;
-      const unsub = sessions.subscribe(($sessions) => {
+      unsub = sessions.subscribe(($sessions) => {
         if (handled) return;
         if ($sessions.length > 0) {
           handled = true;
           loading = false;
-          unsub();
         }
       });
-      // Timeout fallback — in case server has no sessions or is slow
-      setTimeout(() => {
+
+      loadingTimeout = setTimeout(() => {
         loading = false;
       }, 3000);
     } else {
-      // Not connected yet — just show empty state
       loading = false;
     }
+
+    return () => {
+      unsub?.();
+      if (loadingTimeout) clearTimeout(loadingTimeout);
+    };
   });
 
   function handleSessionClick(sessionPath: string) {
