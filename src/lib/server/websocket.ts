@@ -1,31 +1,30 @@
 /**
  * WebSocket Handler
  *
- * Handles WebSocket connections and routes messages to the SessionManagerMachine.
+ * Handles WebSocket connections and routes messages to the SessionRouterMachine.
  */
 
 import type { WebSocket } from 'ws';
 import { createActor, type ActorRefFrom } from 'xstate';
-import { sessionManagerMachine } from './machines/sessionManagerMachine';
-import type { Conversation, Client } from './conversationFactory';
+import { sessionRouterMachine } from './machines/sessionRouterMachine';
 import { historyMachine, type SessionInfoLocal } from './machines/historyMachine';
 import type { ClientMessage } from '$lib/shared/types';
 import { discoverAgents } from './agents';
 
 // Global actors
-let sessionManagerActor: ActorRefFrom<typeof sessionManagerMachine> | null = null;
+let sessionRouterActor: ActorRefFrom<typeof sessionRouterMachine> | null = null;
 let historyActor: ActorRefFrom<typeof historyMachine> | null = null;
 
 /**
- * Get or create the session manager actor.
+ * Get or create the session router actor.
  */
-export function getSessionManager(): ActorRefFrom<typeof sessionManagerMachine> {
-  if (!sessionManagerActor) {
-    sessionManagerActor = createActor(sessionManagerMachine);
-    sessionManagerActor.start();
-    console.log('[WebSocket] SessionManagerMachine started');
+export function getSessionRouter(): ActorRefFrom<typeof sessionRouterMachine> {
+  if (!sessionRouterActor) {
+    sessionRouterActor = createActor(sessionRouterMachine);
+    sessionRouterActor.start();
+    console.log('[WebSocket] SessionRouterMachine started');
   }
-  return sessionManagerActor;
+  return sessionRouterActor;
 }
 
 /**
@@ -44,11 +43,11 @@ function getHistoryActor(): ActorRefFrom<typeof historyMachine> {
  * Handle a new WebSocket connection.
  */
 export function handleWebSocket(ws: WebSocket) {
-  const sessionManager = getSessionManager();
+  const sessionRouter = getSessionRouter();
   const clientId = crypto.randomUUID();
 
   // Register client with the machine
-  sessionManager.send({
+  sessionRouter.send({
     type: 'CLIENT_CONNECTED',
     clientId,
     ws,
@@ -58,7 +57,7 @@ export function handleWebSocket(ws: WebSocket) {
   ws.on('message', (data: Buffer) => {
     try {
       const msg: ClientMessage = JSON.parse(data.toString());
-      routeMessage(clientId, msg, sessionManager);
+      routeMessage(clientId, msg, sessionRouter);
     } catch (err) {
       console.error('[WebSocket] Failed to parse message:', err);
       ws.send(
@@ -72,7 +71,7 @@ export function handleWebSocket(ws: WebSocket) {
 
   // Handle disconnect
   ws.on('close', () => {
-    sessionManager.send({
+    sessionRouter.send({
       type: 'CLIENT_DISCONNECTED',
       clientId,
     });
@@ -81,7 +80,7 @@ export function handleWebSocket(ws: WebSocket) {
   // Handle errors
   ws.on('error', (error) => {
     console.error(`[WebSocket] Error for client ${clientId}:`, error);
-    sessionManager.send({
+    sessionRouter.send({
       type: 'CLIENT_DISCONNECTED',
       clientId,
     });
@@ -94,11 +93,11 @@ export function handleWebSocket(ws: WebSocket) {
 function routeMessage(
   clientId: string,
   msg: ClientMessage,
-  sessionManager: ActorRefFrom<typeof sessionManagerMachine>,
+  sessionRouter: ActorRefFrom<typeof sessionRouterMachine>,
 ) {
   switch (msg.type) {
     case 'CREATE_CONVERSATION':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'CREATE_CONVERSATION',
         clientId,
         agent: msg.agent,
@@ -106,7 +105,7 @@ function routeMessage(
       break;
 
     case 'SEND_MESSAGE':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'SEND_MESSAGE',
         conversationId: msg.conversationId,
         text: msg.text,
@@ -115,14 +114,14 @@ function routeMessage(
       break;
 
     case 'ABORT':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'ABORT',
         conversationId: msg.conversationId,
       });
       break;
 
     case 'SWITCH_CONVERSATION':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'SWITCH_CONVERSATION',
         conversationId: msg.conversationId,
         clientId,
@@ -130,14 +129,14 @@ function routeMessage(
       break;
 
     case 'DISPOSE_CONVERSATION':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'DISPOSE_CONVERSATION',
         conversationId: msg.conversationId,
       });
       break;
 
     case 'SET_AGENT':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'SET_AGENT',
         conversationId: msg.conversationId,
         agent: msg.agent,
@@ -145,15 +144,15 @@ function routeMessage(
       break;
 
     case 'LIST_AGENTS':
-      handleListAgents(clientId, sessionManager);
+      handleListAgents(clientId, sessionRouter);
       break;
 
     case 'LOAD_HISTORY':
-      handleLoadHistory(clientId, sessionManager);
+      handleLoadHistory(clientId, sessionRouter);
       break;
 
     case 'RESUME_SESSION':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'RESUME_SESSION',
         clientId,
         sessionPath: msg.sessionPath,
@@ -161,7 +160,7 @@ function routeMessage(
       break;
 
     case 'BRANCH_SESSION':
-      sessionManager.send({
+      sessionRouter.send({
         type: 'BRANCH_SESSION',
         clientId,
         conversationId: msg.conversationId,
@@ -175,11 +174,11 @@ function routeMessage(
  */
 function handleListAgents(
   clientId: string,
-  sessionManager: ActorRefFrom<typeof sessionManagerMachine>,
+  sessionRouter: ActorRefFrom<typeof sessionRouterMachine>,
 ) {
   const agents = discoverAgents(process.cwd());
 
-  const snapshot = sessionManager.getSnapshot();
+  const snapshot = sessionRouter.getSnapshot();
   const client = snapshot.context.clients.get(clientId);
 
   if (client && client.ws.readyState === 1) {
@@ -205,9 +204,9 @@ function handleListAgents(
  */
 function handleLoadHistory(
   clientId: string,
-  sessionManager: ActorRefFrom<typeof sessionManagerMachine>,
+  sessionRouter: ActorRefFrom<typeof sessionRouterMachine>,
 ) {
-  const snapshot = sessionManager.getSnapshot();
+  const snapshot = sessionRouter.getSnapshot();
   const client = snapshot.context.clients.get(clientId);
   if (!client || client.ws.readyState !== 1) return;
 
@@ -259,9 +258,9 @@ export function shutdown() {
     historyActor = null;
     console.log('[WebSocket] HistoryMachine stopped');
   }
-  if (sessionManagerActor) {
-    sessionManagerActor.stop();
-    sessionManagerActor = null;
-    console.log('[WebSocket] SessionManagerMachine stopped');
+  if (sessionRouterActor) {
+    sessionRouterActor.stop();
+    sessionRouterActor = null;
+    console.log('[WebSocket] SessionRouterMachine stopped');
   }
 }

@@ -2,11 +2,8 @@
  * Session Factory
  *
  * Creates and configures Pi SDK sessions with the appropriate extension hooks.
- * Extracted from sessionManagerMachine — the machine calls these, it doesn't
- * define them inline.
- *
- * The WeakMap for agent refs is still module-level (acknowledged §8.4 violation).
- * Phase 2 decomposition eliminates it by moving the ref into conversationMachine context.
+ * Returns the mutable agentRef alongside the session so the caller (conversationMachine)
+ * can store it in context — no WeakMap needed.
  */
 
 import {
@@ -20,44 +17,23 @@ import {
   type BeforeAgentStartEvent,
 } from '@mariozechner/pi-coding-agent';
 import { loadAgentSystemPromptByName } from '$lib/server/agents';
-
-// ============================================================
-// AGENT REF STORAGE (temporary — eliminated in Phase 2)
-// ============================================================
-
-/**
- * Mutable agent ref stored outside the session object.
- * Keyed by AgentSession identity — no `as any` escape hatch on the session.
- */
-const sessionAgentRefs = new WeakMap<AgentSession, { current: string | null }>();
+import type { AgentMessage } from '@mariozechner/pi-agent-core';
 
 // ============================================================
 // PUBLIC API
 // ============================================================
 
-/**
- * Update the agent for an existing session without recreating it.
- */
-export function updateSessionAgent(session: AgentSession, agentName: string | null): void {
-  const agentRef = sessionAgentRefs.get(session);
-  if (agentRef) {
-    agentRef.current = agentName;
-    console.log(`[SessionFactory] Updated session agent ref to "${agentName}"`);
-  }
-}
-
-/**
- * Get the current agent name for a session.
- */
-export function getSessionAgent(session: AgentSession): string | null {
-  return sessionAgentRefs.get(session)?.current ?? null;
+export interface SessionWithRef {
+  session: AgentSession;
+  agentRef: { current: string | null };
 }
 
 /**
  * Create an SDK session with an optional agent.
- * Configures Pi extension hooks for system prompt injection.
+ * Returns { session, agentRef } — the agentRef is captured by the Pi extension
+ * factory AND returned to the caller for storage in conversationMachine context.
  */
-export async function createSdkSession(agentName?: string | null): Promise<AgentSession> {
+export async function createSdkSession(agentName?: string | null): Promise<SessionWithRef> {
   const agentRef = { current: agentName ?? null };
 
   const agentExtensionFactory = (pi: ExtensionAPI): void => {
@@ -94,8 +70,7 @@ export async function createSdkSession(agentName?: string | null): Promise<Agent
     resourceLoader: loader,
   });
 
-  sessionAgentRefs.set(session, agentRef);
-  return session;
+  return { session, agentRef };
 }
 
 /**
@@ -103,12 +78,15 @@ export async function createSdkSession(agentName?: string | null): Promise<Agent
  */
 export async function resumeSdkSession(sessionPath: string): Promise<{
   session: AgentSession;
-  historyMessages: import('@mariozechner/pi-agent-core').AgentMessage[];
+  agentRef: { current: string | null };
+  historyMessages: AgentMessage[];
 }> {
   const sessionMgr = PiSessionManager.open(sessionPath);
   const history = sessionMgr.buildSessionContext();
   const loader = new DefaultResourceLoader({ cwd: process.cwd() });
   await loader.reload();
+
+  const agentRef = { current: null };
 
   const { session } = await createAgentSession({
     sessionManager: sessionMgr,
@@ -117,13 +95,15 @@ export async function resumeSdkSession(sessionPath: string): Promise<{
     resourceLoader: loader,
   });
 
-  return { session, historyMessages: history.messages };
+  return { session, agentRef, historyMessages: history.messages };
 }
 
 /**
  * Create a session by branching from an existing session file.
  */
-export async function branchSdkSession(sourcePath: string): Promise<AgentSession> {
+export async function branchSdkSession(sourcePath: string, agentName?: string | null): Promise<SessionWithRef> {
+  const agentRef = { current: agentName ?? null };
+
   const forked = PiSessionManager.forkFrom(sourcePath, process.cwd());
   const loader = new DefaultResourceLoader({ cwd: process.cwd() });
   await loader.reload();
@@ -135,5 +115,5 @@ export async function branchSdkSession(sourcePath: string): Promise<AgentSession
     resourceLoader: loader,
   });
 
-  return session;
+  return { session, agentRef };
 }

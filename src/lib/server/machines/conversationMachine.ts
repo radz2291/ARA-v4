@@ -1,0 +1,194 @@
+/**
+ * Conversation Machine (Server)
+ *
+ * Per-conversation child actor. Owns ONE SDK session, agent ref, client set,
+ * and streaming lifecycle. Spawned by sessionRouterMachine.
+ *
+ * - agentRef lives in context → no WeakMap hack (§8.4 solved)
+ * - SDK subscription runs as fromCallback → no cross-actor getSnapshot()
+ * - session.dispose() in cleanup → automatic on child stop
+ */
+
+import { setup, assign, fromCallback, stopChild } from 'xstate';
+import type { AgentSession } from '@mariozechner/pi-coding-agent';
+import type { ServerMessage, SdkEvent } from '$lib/shared/types';
+import type { DisplayMessage } from '$lib/shared/types/conversation';
+
+// ============================================================
+// TYPES
+// ============================================================
+
+export interface ConversationContext {
+  id: string;
+  session: AgentSession;
+  agentRef: { current: string | null };
+  agent: string | null;
+  title: string;
+  clientIds: Set<string>;
+  createdAt: Date;
+  broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
+}
+
+export type ConversationEvent =
+  | { type: 'SEND_MESSAGE'; text: string; images?: import('$lib/shared/types').ImageContent[] }
+  | { type: 'ABORT' }
+  | { type: 'SET_AGENT'; agent: string | null }
+  | { type: 'ADD_CLIENT'; clientId: string }
+  | { type: 'REMOVE_CLIENT'; clientId: string }
+  | { type: 'DISPOSE' }
+  | { type: 'SDK_EVENT'; event: SdkEvent };
+
+export interface ConversationSpawnInput {
+  id: string;
+  session: AgentSession;
+  agentRef: { current: string | null };
+  agent: string | null;
+  title: string;
+  clientIds: Set<string>;
+  createdAt: Date;
+  displayMessages?: DisplayMessage[];
+  broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
+}
+
+// ============================================================
+// SDK SUBSCRIPTION ACTOR
+// ============================================================
+
+const sdkSubscription = fromCallback<ConversationEvent, ConversationContext>(
+  ({ sendBack, input }) => {
+    const unsubscribe = input.session.subscribe((sdkEvent) => {
+      sendBack({ type: 'SDK_EVENT', event: sdkEvent as SdkEvent });
+    });
+
+    return () => {
+      unsubscribe();
+      input.session.dispose();
+    };
+  },
+);
+
+// ============================================================
+// MACHINE DEFINITION
+// ============================================================
+
+export const conversationMachine = setup({
+  types: {
+    context: {} as ConversationContext,
+    events: {} as ConversationEvent,
+    input: {} as ConversationSpawnInput,
+  },
+  actors: {
+    sdkSubscription,
+  },
+  actions: {
+    // --- SEND_MESSAGE ---
+    effectSendMessage: ({ context, event }) => {
+      if (event.type !== 'SEND_MESSAGE') return;
+      if (!context.session.isStreaming) {
+        context.session.prompt(event.text, { images: event.images });
+      }
+    },
+
+    // --- ABORT ---
+    effectAbort: ({ context, event }) => {
+      if (event.type !== 'ABORT') return;
+      context.session.abort();
+    },
+
+    // --- SET_AGENT ---
+    assignSetAgent: assign(({ context, event }) => {
+      if (event.type !== 'SET_AGENT') return context;
+      // Mutate the ref object — extension factory closure sees this
+      context.agentRef.current = event.agent;
+      return { ...context, agent: event.agent };
+    }),
+
+    effectSetAgent: ({ context, event }) => {
+      if (event.type !== 'SET_AGENT') return;
+      context.broadcastFn(context.clientIds, {
+        type: 'CONVERSATION_UPDATED',
+        conversationId: context.id,
+        agent: event.agent,
+      });
+    },
+
+    // --- ADD_CLIENT ---
+    assignAddClient: assign(({ context, event }) => {
+      if (event.type !== 'ADD_CLIENT') return context;
+      const newClientIds = new Set(context.clientIds);
+      newClientIds.add(event.clientId);
+      return { ...context, clientIds: newClientIds };
+    }),
+
+    // --- REMOVE_CLIENT ---
+    assignRemoveClient: assign(({ context, event }) => {
+      if (event.type !== 'REMOVE_CLIENT') return context;
+      const newClientIds = new Set(context.clientIds);
+      newClientIds.delete(event.clientId);
+      return { ...context, clientIds: newClientIds };
+    }),
+
+    // --- SDK_EVENT (broadcast + retry error handling) ---
+    effectBroadcastSdkEvent: ({ context, event }) => {
+      if (event.type !== 'SDK_EVENT') return;
+      const sdkEvent = event.event;
+
+      // Handle retry exhaustion
+      if (sdkEvent.type === 'auto_retry_end') {
+        const retryEvent = sdkEvent as { success?: boolean; finalError?: string };
+        if (!retryEvent.success) {
+          context.broadcastFn(context.clientIds, {
+            type: 'ERROR',
+            message: retryEvent.finalError || 'Request failed',
+            conversationId: context.id,
+            code: 'API_ERROR',
+          });
+        }
+      }
+
+      // Broadcast all SDK events to clients
+      context.broadcastFn(context.clientIds, {
+        type: 'SDK_EVENT',
+        conversationId: context.id,
+        event: sdkEvent,
+      });
+    },
+  },
+}).createMachine({
+  id: 'conversation',
+  initial: 'active',
+  context: ({ input }) => ({
+    id: input.id,
+    session: input.session,
+    agentRef: input.agentRef,
+    agent: input.agent,
+    title: input.title,
+    clientIds: input.clientIds,
+    createdAt: input.createdAt,
+    broadcastFn: input.broadcastFn,
+  }),
+  states: {
+    active: {
+      invoke: {
+        src: 'sdkSubscription',
+        id: 'sdk-sub',
+        input: ({ context }) => context,
+      },
+      on: {
+        SEND_MESSAGE: { actions: 'effectSendMessage' },
+        ABORT: { actions: 'effectAbort' },
+        SET_AGENT: { actions: ['assignSetAgent', 'effectSetAgent'] },
+        ADD_CLIENT: { actions: 'assignAddClient' },
+        REMOVE_CLIENT: { actions: 'assignRemoveClient' },
+        DISPOSE: {
+          actions: stopChild('sdk-sub'),
+          target: 'disposed',
+        },
+        SDK_EVENT: { actions: 'effectBroadcastSdkEvent' },
+      },
+    },
+    disposed: {
+      type: 'final',
+    },
+  },
+});
