@@ -15,57 +15,32 @@
  */
 
 import { setup, assign, fromPromise, type ActorRefFrom } from 'xstate';
-import {
-  createAgentSession,
-  SessionManager as PiSessionManager,
-  AuthStorage,
-  ModelRegistry,
-  DefaultResourceLoader,
-  type AgentSession,
-  type ExtensionAPI,
-  type BeforeAgentStartEvent,
-} from '@mariozechner/pi-coding-agent';
+import type { AgentSession } from '@mariozechner/pi-coding-agent';
 import type { WebSocket } from 'ws';
-import type { ServerMessage, ConversationSummary, SdkEvent } from '$lib/shared/types';
-import type { DisplayMessage, ToolCallDisplay } from '$lib/shared/types/conversation';
-import { loadAgentSystemPromptByName } from '$lib/server/agents';
+import type { ConversationSummary, SdkEvent } from '$lib/shared/types';
+import type { DisplayMessage } from '$lib/shared/types/conversation';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
+import {
+  createSdkSession,
+  updateSessionAgent,
+  resumeSdkSession,
+  branchSdkSession,
+} from '$lib/server/sessionFactory';
+import {
+  broadcastToClients,
+  sendToClient,
+  findClientForConversation,
+  registerConversation,
+  sendErrorAndClearPending,
+  type Conversation,
+  type Client,
+  type SessionManagerContext,
+} from '$lib/server/conversationFactory';
+import { sdkMessagesToDisplayMessages, deriveTitle } from '$lib/shared/displayMapper';
 
 // ============================================================
 // TYPES
 // ============================================================
-
-export interface Conversation {
-  id: string;
-  session: AgentSession;
-  title: string;
-  clientIds: Set<string>;
-  agent: string | null;
-  createdAt: Date;
-}
-
-export interface Client {
-  ws: WebSocket;
-  activeConversationId: string | null;
-}
-
-/**
- * Mutable agent ref stored outside the session object.
- * Keyed by AgentSession identity — no `as any` escape hatch on the session.
- */
-const sessionAgentRefs = new WeakMap<AgentSession, { current: string | null }>();
-
-export interface SessionManagerContext {
-  conversations: Map<string, Conversation>;
-  clients: Map<string, Client>;
-  maxConversations: number;
-  // Pending state for async operations (session creation, resume, branch)
-  pending: {
-    clientId: string | null;
-    agent: string | null;
-    sessionPath: string | null;
-  } | null;
-}
 
 export type SessionManagerEvent =
   | { type: 'CLIENT_CONNECTED'; clientId: string; ws: WebSocket }
@@ -80,166 +55,8 @@ export type SessionManagerEvent =
   | { type: 'BRANCH_SESSION'; clientId: string; conversationId: string };
 
 // ============================================================
-// HELPERS
+// ORCHESTRATION HELPERS (stay until Phase 2 decomposition)
 // ============================================================
-
-export function broadcastToClients(
-  clients: Map<string, Client>,
-  clientIds: Set<string>,
-  message: ServerMessage,
-): void {
-  const payload = JSON.stringify(message);
-  clientIds.forEach((clientId) => {
-    const client = clients.get(clientId);
-    if (client && client.ws.readyState === 1) {
-      client.ws.send(payload);
-    }
-  });
-}
-
-export function sendToClient(client: Client, message: ServerMessage): void {
-  if (client.ws.readyState === 1) {
-    client.ws.send(JSON.stringify(message));
-  }
-}
-
-/**
- * Convert SDK messages from session history into DisplayMessage[] for the client.
- */
-export function sdkMessagesToDisplayMessages(messages: AgentMessage[]): DisplayMessage[] {
-  const result: DisplayMessage[] = [];
-
-  for (const msg of messages) {
-    if (msg.role === 'user') {
-      const content = typeof msg.content === 'string'
-        ? msg.content
-        : msg.content
-            .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-            .map((c) => c.text)
-            .join('\n');
-
-      result.push({
-        role: 'user',
-        id: crypto.randomUUID(),
-        content,
-        timestamp: msg.timestamp,
-      });
-    } else if (msg.role === 'assistant') {
-      let text = '';
-      let thinking = '';
-      const toolCalls: ToolCallDisplay[] = [];
-
-      for (const block of msg.content) {
-        if (block.type === 'text') {
-          text += block.text;
-        } else if (block.type === 'thinking') {
-          thinking += block.thinking;
-        } else if (block.type === 'toolCall') {
-          toolCalls.push({
-            id: block.id,
-            name: block.name,
-            args: block.arguments,
-            status: 'completed',
-          });
-        }
-      }
-
-      result.push({
-        role: 'assistant',
-        id: crypto.randomUUID(),
-        content: text,
-        thinking: thinking || undefined,
-        toolCalls,
-        timestamp: msg.timestamp,
-      });
-    }
-    // toolResult messages are represented inside the preceding assistant message's toolCalls
-  }
-
-  return result;
-}
-
-/**
- * Extract a title from the first user message in an SDK message list.
- */
-function deriveTitle(messages: AgentMessage[]): string {
-  const firstUser = messages.find(
-    (m): m is Extract<typeof m, { role: 'user' }> => m.role === 'user',
-  );
-  if (!firstUser) return 'Resumed Chat';
-  
-  let text = '';
-  if (typeof firstUser.content === 'string') {
-    text = firstUser.content;
-  } else if (Array.isArray(firstUser.content)) {
-    // Content is array of blocks — extract text blocks
-    text = firstUser.content
-      .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-      .map((c) => c.text)
-      .join('\n');
-  }
-  
-  return text.slice(0, 50) + (text.length > 50 ? '…' : '') || 'Resumed Chat';
-}
-
-// ============================================================
-// SESSION CREATION
-// ============================================================
-
-/**
- * Create an SDK session with an optional agent.
- */
-async function createSdkSession(agentName?: string | null): Promise<AgentSession> {
-  const agentRef = { current: agentName ?? null };
-
-  const agentExtensionFactory = (pi: ExtensionAPI): void => {
-    pi.on('before_agent_start', (event: BeforeAgentStartEvent) => {
-      const currentAgent = agentRef.current;
-      if (!currentAgent) return {};
-
-      const systemPrompt = loadAgentSystemPromptByName(currentAgent, process.cwd());
-      if (!systemPrompt) {
-        console.warn(`[SessionManager] Agent "${currentAgent}" has no SYSTEM.md, using default`);
-        return {};
-      }
-
-      console.log(
-        `[SessionManager] Injecting agent "${currentAgent}" system prompt (${systemPrompt.length} chars)`,
-      );
-
-      return {
-        systemPrompt: `${event.systemPrompt}\n\n---\n\n# Agent: ${currentAgent}\n\n${systemPrompt}`,
-      };
-    });
-  };
-
-  const loader = new DefaultResourceLoader({
-    cwd: process.cwd(),
-    extensionFactories: [agentExtensionFactory],
-  });
-  await loader.reload();
-
-  const { session } = await createAgentSession({
-    sessionManager: PiSessionManager.create(process.cwd()),
-    authStorage: AuthStorage.create(),
-    modelRegistry: new ModelRegistry(AuthStorage.create()),
-    resourceLoader: loader,
-  });
-
-  sessionAgentRefs.set(session, agentRef);
-  return session;
-}
-
-/**
- * Update the agent for an existing session without recreating it.
- */
-function updateSessionAgent(session: AgentSession, agentName: string | null): void {
-  const agentRef = sessionAgentRefs.get(session);
-  if (agentRef) {
-    agentRef.current = agentName;
-    console.log(`[SessionManager] Updated session agent ref to "${agentName}"`);
-  }
-}
 
 /**
  * Subscribe a session's SDK events to the broadcast pipeline.
@@ -279,82 +96,7 @@ function subscribeSessionEvents(
   });
 }
 
-/**
- * Helper: find the client whose activeConversationId matches the given id.
- */
-function findClientForConversation(
-  clients: Map<string, Client>,
-  conversationId: string,
-): Client | null {
-  for (const [, client] of clients) {
-    if (client.activeConversationId === conversationId) return client;
-  }
-  return null;
-}
 
-// ============================================================
-// INLINE ACTION HELPERS
-// ============================================================
-
-/**
- * Common pattern: register a new conversation, update client's active id,
- * clear pending state. Returns new context.
- */
-function registerConversation(
-  context: SessionManagerContext,
-  id: string,
-  session: AgentSession,
-  title: string,
-  agent: string | null,
-): SessionManagerContext {
-  if (!context.pending?.clientId) {
-    console.error('[SessionManager] No pending client');
-    return { ...context, pending: null };
-  }
-
-  const clientId = context.pending.clientId;
-
-  const conversation: Conversation = {
-    id,
-    session,
-    title,
-    clientIds: new Set([clientId]),
-    agent,
-    createdAt: new Date(),
-  };
-
-  const newConversations = new Map(context.conversations);
-  newConversations.set(id, conversation);
-
-  const client = context.clients.get(clientId);
-  const newClients = new Map(context.clients);
-  if (client) {
-    newClients.set(clientId, { ...client, activeConversationId: id });
-  }
-
-  return {
-    ...context,
-    conversations: newConversations,
-    clients: newClients,
-    pending: null,
-  };
-}
-
-/**
- * Send error to pending client and clear pending state.
- */
-function sendErrorAndClearPending(context: SessionManagerContext, error: unknown): SessionManagerContext {
-  if (context.pending?.clientId) {
-    const client = context.clients.get(context.pending.clientId);
-    if (client) {
-      sendToClient(client, {
-        type: 'ERROR',
-        message: String(error),
-      });
-    }
-  }
-  return { ...context, pending: null };
-}
 
 // ============================================================
 // MACHINE DEFINITION
@@ -369,35 +111,12 @@ export const sessionManagerMachine = setup({
     createSdkSession: fromPromise(({ input }: { input: { agent?: string } }) =>
       createSdkSession(input.agent),
     ),
-    resumeSdkSession: fromPromise(async ({ input }: { input: { sessionPath: string } }) => {
-      const sessionMgr = PiSessionManager.open(input.sessionPath);
-      const history = sessionMgr.buildSessionContext();
-      const loader = new DefaultResourceLoader({ cwd: process.cwd() });
-      await loader.reload();
-
-      const { session } = await createAgentSession({
-        sessionManager: sessionMgr,
-        authStorage: AuthStorage.create(),
-        modelRegistry: new ModelRegistry(AuthStorage.create()),
-        resourceLoader: loader,
-      });
-
-      return { session, historyMessages: history.messages };
-    }),
-    branchSdkSession: fromPromise(async ({ input }: { input: { sourcePath: string } }) => {
-      const forked = PiSessionManager.forkFrom(input.sourcePath, process.cwd());
-      const loader = new DefaultResourceLoader({ cwd: process.cwd() });
-      await loader.reload();
-
-      const { session } = await createAgentSession({
-        sessionManager: forked,
-        authStorage: AuthStorage.create(),
-        modelRegistry: new ModelRegistry(AuthStorage.create()),
-        resourceLoader: loader,
-      });
-
-      return session;
-    }),
+    resumeSdkSession: fromPromise(({ input }: { input: { sessionPath: string } }) =>
+      resumeSdkSession(input.sessionPath),
+    ),
+    branchSdkSession: fromPromise(({ input }: { input: { sourcePath: string } }) =>
+      branchSdkSession(input.sourcePath),
+    ),
   },
   actions: {
     // ===========================================================

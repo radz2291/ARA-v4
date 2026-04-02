@@ -6,7 +6,8 @@
 
 import type { WebSocket } from 'ws';
 import { createActor, type ActorRefFrom } from 'xstate';
-import { sessionManagerMachine, type Conversation, type Client } from './machines/sessionManagerMachine';
+import { sessionManagerMachine } from './machines/sessionManagerMachine';
+import type { Conversation, Client } from './conversationFactory';
 import { historyMachine, type SessionInfoLocal } from './machines/historyMachine';
 import type { ClientMessage } from '$lib/shared/types';
 import { discoverAgents } from './agents';

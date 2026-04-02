@@ -4,8 +4,11 @@
  * Re-exports all server-side machines for easy imports.
  */
 
-export { sessionManagerMachine, broadcastToClients, sendToClient } from './sessionManagerMachine';
-export type { SessionManagerContext, SessionManagerEvent, Conversation, Client } from './sessionManagerMachine';
+export { sessionManagerMachine } from './sessionManagerMachine';
+export type { SessionManagerEvent } from './sessionManagerMachine';
+
+export { broadcastToClients, sendToClient } from '$lib/server/conversationFactory';
+export type { Conversation, Client, SessionManagerContext } from '$lib/server/conversationFactory';
 
 export { historyMachine } from './historyMachine';
 export type { HistoryContext, HistoryEvent, SessionInfoLocal } from './historyMachine';
