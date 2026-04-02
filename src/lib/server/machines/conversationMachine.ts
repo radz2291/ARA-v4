@@ -36,7 +36,8 @@ export type ConversationEvent =
   | { type: 'ADD_CLIENT'; clientId: string }
   | { type: 'REMOVE_CLIENT'; clientId: string }
   | { type: 'DISPOSE' }
-  | { type: 'SDK_EVENT'; event: SdkEvent };
+  | { type: 'SDK_EVENT'; event: SdkEvent }
+  | { type: 'SUBSCRIPTION_ERROR'; error: string };
 
 export interface ConversationSpawnInput {
   id: string;
@@ -56,12 +57,21 @@ export interface ConversationSpawnInput {
 
 const sdkSubscription = fromCallback<ConversationEvent, ConversationContext>(
   ({ sendBack, input }) => {
-    const unsubscribe = input.session.subscribe((sdkEvent) => {
-      sendBack({ type: 'SDK_EVENT', event: sdkEvent as SdkEvent });
-    });
+    let unsubscribe: (() => void) | null = null;
+
+    try {
+      unsubscribe = input.session.subscribe((sdkEvent) => {
+        sendBack({ type: 'SDK_EVENT', event: sdkEvent as SdkEvent });
+      });
+    } catch (err) {
+      sendBack({ type: 'SUBSCRIPTION_ERROR', error: String(err) });
+      return () => {
+        input.session.dispose();
+      };
+    }
 
     return () => {
-      unsubscribe();
+      unsubscribe?.();
       input.session.dispose();
     };
   },
@@ -153,6 +163,18 @@ export const conversationMachine = setup({
         event: sdkEvent,
       });
     },
+
+    // --- SUBSCRIPTION_ERROR ---
+    effectBroadcastError: ({ context, event }) => {
+      if (event.type !== 'SUBSCRIPTION_ERROR') return;
+      console.error(`[Conversation ${context.id}] Subscription error: ${event.error}`);
+      context.broadcastFn(context.clientIds, {
+        type: 'ERROR',
+        message: event.error,
+        conversationId: context.id,
+        code: 'SUBSCRIPTION_ERROR',
+      });
+    },
   },
 }).createMachine({
   id: 'conversation',
@@ -185,6 +207,25 @@ export const conversationMachine = setup({
           target: 'disposed',
         },
         SDK_EVENT: { actions: 'effectBroadcastSdkEvent' },
+        SUBSCRIPTION_ERROR: {
+          actions: 'effectBroadcastError',
+          target: 'error',
+        },
+      },
+    },
+    error: {
+      on: {
+        SEND_MESSAGE: {
+          // Retry: go back to active (sdkSubscription re-invokes on entry)
+          target: 'active',
+          actions: 'effectSendMessage',
+        },
+        DISPOSE: {
+          target: 'disposed',
+        },
+        SET_AGENT: { actions: ['assignSetAgent', 'effectSetAgent'] },
+        ADD_CLIENT: { actions: 'assignAddClient' },
+        REMOVE_CLIENT: { actions: 'assignRemoveClient' },
       },
     },
     disposed: {

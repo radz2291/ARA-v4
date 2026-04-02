@@ -7,217 +7,284 @@
  *
  * Child actor subscriptions ensure derived stores that depend on
  * child state (activeConversation, isStreaming) update reactively.
+ *
+ * All mutable state (childSubs, version, actor) is encapsulated
+ * inside a factory closure — no module-level mutable state (§8.4).
  */
 
 import { writable, derived, type Readable } from 'svelte/store';
 import { createActor, type SnapshotFrom } from 'xstate';
-import { chatRouterMachine, type ChatRouterContext, type ChatRouterEvent } from '$lib/client/machines/chatRouterMachine';
-import { clientConversationMachine } from '$lib/client/machines/conversationMachine';
-import type { Conversation, DisplayMessage } from '$lib/shared/types/conversation';
+import { chatRouterMachine } from '$lib/client/machines/chatRouterMachine';
+import type { Conversation } from '$lib/shared/types/conversation';
 import type { AgentInfo, SessionInfo, ImageContent } from '$lib/shared/types';
 
 // ============================================================
-// ACTOR + BRIDGE
+// FACTORY — all mutable state lives inside this closure
 // ============================================================
 
 type ChatSnapshot = SnapshotFrom<typeof chatRouterMachine>;
 
-const actor = createActor(chatRouterMachine);
-
-// Versioned wrapper — bumping version forces Svelte reactivity
-// even when only child state changed (not the router itself)
 interface StoreState {
   snapshot: ChatSnapshot;
   version: number;
 }
 
-let version = 0;
-const { subscribe, set } = writable<StoreState>({
-  snapshot: actor.getSnapshot(),
-  version: 0,
-});
+function createChatStore() {
+  const actor = createActor(chatRouterMachine);
+  const childSubs = new Map<string, () => void>();
+  let version = 0;
 
-function notify() {
-  set({ snapshot: actor.getSnapshot(), version: ++version });
-}
+  const { subscribe, set } = writable<StoreState>({
+    snapshot: actor.getSnapshot(),
+    version: 0,
+  });
 
-// Track child subscriptions for reactive derived stores
-const childSubs = new Map<string, () => void>();
+  function notify() {
+    set({ snapshot: actor.getSnapshot(), version: ++version });
+  }
 
-function syncChildren(snapshot: ChatSnapshot) {
-  const actors = snapshot.context.conversationActors;
+  function syncChildren(snapshot: ChatSnapshot) {
+    const actors = snapshot.context.conversationActors;
 
-  // Subscribe to new children
-  for (const [id, ref] of actors) {
-    if (!childSubs.has(id)) {
-      const sub = ref.subscribe(() => notify());
-      childSubs.set(id, () => sub.unsubscribe());
+    // Subscribe to new children
+    for (const [id, ref] of actors) {
+      if (!childSubs.has(id)) {
+        const sub = ref.subscribe(() => notify());
+        childSubs.set(id, () => sub.unsubscribe());
+      }
+    }
+
+    // Unsubscribe from removed children
+    for (const [id, unsub] of childSubs) {
+      if (!actors.has(id)) {
+        unsub();
+        childSubs.delete(id);
+      }
     }
   }
 
-  // Unsubscribe from removed children
-  for (const [id, unsub] of childSubs) {
-    if (!actors.has(id)) {
-      unsub();
-      childSubs.delete(id);
-    }
-  }
-}
+  actor.subscribe((snapshot) => {
+    syncChildren(snapshot);
+    notify();
+  });
 
-// Router subscription → sync children + notify
-actor.subscribe((snapshot) => {
-  syncChildren(snapshot);
-  notify();
-});
+  // ============================================================
+  // DERIVED PROJECTIONS (read-only)
+  // ============================================================
 
-// ============================================================
-// DERIVED PROJECTIONS (read-only)
-// ============================================================
+  const connected = derived({ subscribe }, ($s) =>
+    $s.snapshot.matches('online'),
+  );
 
-/** True when in any `online` sub-state */
-export const connected = derived({ subscribe }, ($s) =>
-  $s.snapshot.matches('online'),
-);
+  const connecting = derived({ subscribe }, ($s) =>
+    $s.snapshot.matches({ online: 'connecting' }),
+  );
 
-/** True when in `online.connecting` */
-export const connecting = derived({ subscribe }, ($s) =>
-  $s.snapshot.matches({ online: 'connecting' }),
-);
-
-/** True when the active child is streaming */
-export const isStreaming = derived({ subscribe }, ($s): boolean => {
-  const id = $s.snapshot.context.activeConversationId;
-  if (!id) return false;
-  const ref = $s.snapshot.context.conversationActors.get(id);
-  if (!ref) return false;
-  return ref.getSnapshot().matches('streaming');
-});
-
-/** True when reconnection failed (max attempts exceeded) */
-export const reconnectFailed = derived({ subscribe }, ($s) =>
-  $s.snapshot.matches({ disconnected: 'failed' }),
-);
-
-/** Conversations sorted by updatedAt (newest first), read from child snapshots */
-export const conversations = derived({ subscribe }, ($s): Conversation[] => {
-  const convs: Conversation[] = [];
-  for (const [id, ref] of $s.snapshot.context.conversationActors) {
-    const snap = ref.getSnapshot();
-    convs.push({
-      id: snap.context.id,
-      title: snap.context.title,
-      messages: snap.context.messages,
-      agent: snap.context.agent,
-      isStreaming: snap.context.isStreaming,
-      createdAt: snap.context.createdAt,
-      updatedAt: snap.context.updatedAt,
-    });
-  }
-  return convs.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
-});
-
-export const activeConversationId = derived(
-  { subscribe },
-  ($s) => $s.snapshot.context.activeConversationId,
-);
-
-export const activeConversation = derived(
-  { subscribe },
-  ($s): Conversation | undefined => {
+  const isStreaming = derived({ subscribe }, ($s): boolean => {
     const id = $s.snapshot.context.activeConversationId;
-    if (!id) return undefined;
+    if (!id) return false;
     const ref = $s.snapshot.context.conversationActors.get(id);
-    if (!ref) return undefined;
-    const snap = ref.getSnapshot();
-    return {
-      id: snap.context.id,
-      title: snap.context.title,
-      messages: snap.context.messages,
-      agent: snap.context.agent,
-      isStreaming: snap.context.isStreaming,
-      createdAt: snap.context.createdAt,
-      updatedAt: snap.context.updatedAt,
-    };
-  },
-);
+    if (!ref) return false;
+    return ref.getSnapshot().matches('streaming');
+  });
 
-export const agents = derived({ subscribe }, ($s) => $s.snapshot.context.agents);
-export const sessions = derived({ subscribe }, ($s) => $s.snapshot.context.sessions);
-export const inputText = derived({ subscribe }, ($s) => $s.snapshot.context.inputText);
-export const error = derived({ subscribe }, ($s) => $s.snapshot.context.error);
+  const reconnectFailed = derived({ subscribe }, ($s) =>
+    $s.snapshot.matches({ disconnected: 'failed' }),
+  );
+
+  const conversations = derived({ subscribe }, ($s): Conversation[] => {
+    const convs: Conversation[] = [];
+    for (const [, ref] of $s.snapshot.context.conversationActors) {
+      const snap = ref.getSnapshot();
+      convs.push({
+        id: snap.context.id,
+        title: snap.context.title,
+        messages: snap.context.messages,
+        agent: snap.context.agent,
+        isStreaming: snap.context.isStreaming,
+        createdAt: snap.context.createdAt,
+        updatedAt: snap.context.updatedAt,
+      });
+    }
+    return convs.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+  });
+
+  const activeConversationId = derived(
+    { subscribe },
+    ($s) => $s.snapshot.context.activeConversationId,
+  );
+
+  const activeConversation = derived(
+    { subscribe },
+    ($s): Conversation | undefined => {
+      const id = $s.snapshot.context.activeConversationId;
+      if (!id) return undefined;
+      const ref = $s.snapshot.context.conversationActors.get(id);
+      if (!ref) return undefined;
+      const snap = ref.getSnapshot();
+      return {
+        id: snap.context.id,
+        title: snap.context.title,
+        messages: snap.context.messages,
+        agent: snap.context.agent,
+        isStreaming: snap.context.isStreaming,
+        createdAt: snap.context.createdAt,
+        updatedAt: snap.context.updatedAt,
+      };
+    },
+  );
+
+  const agents = derived({ subscribe }, ($s) => $s.snapshot.context.agents);
+  const sessions = derived({ subscribe }, ($s) => $s.snapshot.context.sessions);
+  const inputText = derived({ subscribe }, ($s) => $s.snapshot.context.inputText);
+  const error = derived({ subscribe }, ($s) => $s.snapshot.context.error);
+
+  // ============================================================
+  // SEND HELPERS
+  // ============================================================
+
+  function start() {
+    actor.start();
+    actor.send({ type: 'CONNECT' });
+  }
+
+  function stop() {
+    // Clean up all child subscriptions
+    for (const [, unsub] of childSubs) {
+      unsub();
+    }
+    childSubs.clear();
+
+    actor.send({ type: 'DISCONNECT' });
+    actor.stop();
+  }
+
+  function setInput(text: string) {
+    actor.send({ type: 'SET_INPUT', text });
+  }
+
+  function clearInput() {
+    actor.send({ type: 'CLEAR_INPUT' });
+  }
+
+  function sendMessage(text: string, images?: ImageContent[]) {
+    actor.send({ type: 'SEND_MESSAGE', text, images });
+  }
+
+  function createConversation(agent?: string) {
+    actor.send({ type: 'CREATE_CONVERSATION', agent });
+  }
+
+  function abort() {
+    actor.send({ type: 'ABORT' });
+  }
+
+  function switchConversation(conversationId: string) {
+    actor.send({ type: 'SWITCH_CONVERSATION', conversationId });
+  }
+
+  function disposeConversation(conversationId: string) {
+    actor.send({ type: 'DISPOSE_CONVERSATION', conversationId });
+  }
+
+  function setAgent(conversationId: string, agent: string | null) {
+    actor.send({ type: 'SET_AGENT', conversationId, agent });
+  }
+
+  function listAgents() {
+    actor.send({ type: 'LIST_AGENTS' });
+  }
+
+  function loadHistory() {
+    actor.send({ type: 'LOAD_HISTORY' });
+  }
+
+  function resumeSession(sessionPath: string) {
+    actor.send({ type: 'RESUME_SESSION', sessionPath });
+  }
+
+  function branchSession(conversationId: string) {
+    actor.send({ type: 'BRANCH_SESSION', conversationId });
+  }
+
+  function clearError() {
+    actor.send({ type: 'CLEAR_ERROR' });
+  }
+
+  function reconnect() {
+    actor.send({ type: 'CONNECT' });
+  }
+
+  return {
+    // Stores
+    subscribe,
+    connected,
+    connecting,
+    isStreaming,
+    reconnectFailed,
+    conversations,
+    activeConversationId,
+    activeConversation,
+    agents,
+    sessions,
+    inputText,
+    error,
+    chatSnapshot: { subscribe } as Readable<StoreState>,
+
+    // Lifecycle
+    start,
+    stop,
+
+    // Actions
+    setInput,
+    clearInput,
+    sendMessage,
+    createConversation,
+    abort,
+    switchConversation,
+    disposeConversation,
+    setAgent,
+    listAgents,
+    loadHistory,
+    resumeSession,
+    branchSession,
+    clearError,
+    reconnect,
+  };
+}
 
 // ============================================================
-// CONVENIENCE SEND HELPERS
+// SINGLETON EXPORT — module only holds the factory result
 // ============================================================
 
-/** Start the actor (call in onMount) */
-export function start() {
-  actor.start();
-  // Auto-connect on start
-  actor.send({ type: 'CONNECT' });
-}
+const store = createChatStore();
 
-/** Stop the actor (call in onDestroy) */
-export function stop() {
-  actor.send({ type: 'DISCONNECT' });
-  actor.stop();
-}
+export const connected = store.connected;
+export const connecting = store.connecting;
+export const isStreaming = store.isStreaming;
+export const reconnectFailed = store.reconnectFailed;
+export const conversations = store.conversations;
+export const activeConversationId = store.activeConversationId;
+export const activeConversation = store.activeConversation;
+export const agents = store.agents;
+export const sessions = store.sessions;
+export const inputText = store.inputText;
+export const error = store.error;
+export const chatSnapshot = store.chatSnapshot;
 
-export function setInput(text: string) {
-  actor.send({ type: 'SET_INPUT', text });
-}
-
-export function clearInput() {
-  actor.send({ type: 'CLEAR_INPUT' });
-}
-
-export function sendMessage(text: string, images?: ImageContent[]) {
-  actor.send({ type: 'SEND_MESSAGE', text, images });
-}
-
-export function createConversation(agent?: string) {
-  actor.send({ type: 'CREATE_CONVERSATION', agent });
-}
-
-export function abort() {
-  actor.send({ type: 'ABORT' });
-}
-
-export function switchConversation(conversationId: string) {
-  actor.send({ type: 'SWITCH_CONVERSATION', conversationId });
-}
-
-export function disposeConversation(conversationId: string) {
-  actor.send({ type: 'DISPOSE_CONVERSATION', conversationId });
-}
-
-export function setAgent(conversationId: string, agent: string | null) {
-  actor.send({ type: 'SET_AGENT', conversationId, agent });
-}
-
-export function listAgents() {
-  actor.send({ type: 'LIST_AGENTS' });
-}
-
-export function loadHistory() {
-  actor.send({ type: 'LOAD_HISTORY' });
-}
-
-export function resumeSession(sessionPath: string) {
-  actor.send({ type: 'RESUME_SESSION', sessionPath });
-}
-
-export function branchSession(conversationId: string) {
-  actor.send({ type: 'BRANCH_SESSION', conversationId });
-}
-
-export function clearError() {
-  actor.send({ type: 'CLEAR_ERROR' });
-}
-
-export function reconnect() {
-  actor.send({ type: 'CONNECT' });
-}
-
-// Expose raw subscribe for advanced usage
-export const chatSnapshot: Readable<StoreState> = { subscribe };
+export const start = store.start;
+export const stop = store.stop;
+export const setInput = store.setInput;
+export const clearInput = store.clearInput;
+export const sendMessage = store.sendMessage;
+export const createConversation = store.createConversation;
+export const abort = store.abort;
+export const switchConversation = store.switchConversation;
+export const disposeConversation = store.disposeConversation;
+export const setAgent = store.setAgent;
+export const listAgents = store.listAgents;
+export const loadHistory = store.loadHistory;
+export const resumeSession = store.resumeSession;
+export const branchSession = store.branchSession;
+export const clearError = store.clearError;
+export const reconnect = store.reconnect;

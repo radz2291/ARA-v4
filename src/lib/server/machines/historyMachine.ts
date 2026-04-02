@@ -44,7 +44,7 @@ const loadSessionsActor = fromPromise(async (): Promise<SessionInfoLocal[]> => {
     firstMessage: s.firstMessage?.slice(0, 100) || '',
     messageCount: s.messageCount,
     cwd: s.cwd,
-    timestamp: new Date().toISOString(), // Use current time as fallback
+    timestamp: s.modified?.toISOString() ?? new Date().toISOString(),
   }));
 });
 

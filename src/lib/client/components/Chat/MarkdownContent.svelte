@@ -1,6 +1,6 @@
 <script lang="ts">
   import { marked } from 'marked';
-  import { onMount } from 'svelte';
+  import DOMPurify from 'dompurify';
   
   interface Props {
     content: string;
@@ -17,7 +17,8 @@
   
   $effect(() => {
     if (container && content) {
-      container.innerHTML = marked.parse(content) as string;
+      const raw = marked.parse(content) as string;
+      container.innerHTML = DOMPurify.sanitize(raw);
     }
   });
 </script>

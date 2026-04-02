@@ -66,11 +66,6 @@ export interface LoadHistoryMessage {
   type: 'LOAD_HISTORY';
 }
 
-export interface ForkSessionMessage {
-  type: 'FORK_SESSION';
-  sessionPath: string;
-}
-
 export interface ResumeSessionMessage {
   type: 'RESUME_SESSION';
   sessionPath: string;
@@ -90,7 +85,6 @@ export type ClientMessage =
   | SetAgentMessage
   | ListAgentsMessage
   | LoadHistoryMessage
-  | ForkSessionMessage
   | ResumeSessionMessage
   | BranchSessionMessage;
 
