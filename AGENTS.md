@@ -92,7 +92,7 @@ Single process, two servers:
   WS   (port 8080)  → WebSocket       → real-time bidirectional events
 
 Data flow:
-  Browser ↔ WebSocket ↔ SessionManagerMachine ↔ Pi SDK ↔ LLM API
+  Browser ↔ WebSocket ↔ SessionRouterMachine ↔ Pi SDK ↔ LLM API
 
 Agent injection:
   Agents are discovered from ~/.pi/agent/agents/ and .pi/agents/.
@@ -102,11 +102,9 @@ Agent injection:
 
 Tech stack: SvelteKit, Svelte 5 (runes), XState v5, TailwindCSS 3, Pi SDK, ws
 
-**Architecture target:** `docs/ARCHITECTURE.md` defines the decomposed target.
-Current code is in a pre-decomposition state — the god machines violate §8 constraints
-and business logic violates §4.2. All new feature work should move toward the target
-architecture, not extend the current monoliths. Features plug in as Pi extension
-factories — no custom pipeline needed.
+**Architecture:** Decomposed into routing-only parent machines + per-conversation child actors.
+New features plug in as Pi extension factories — no custom pipeline needed.
+See `docs/ARCHITECTURE.md` for the full design.
 
 ---
 
@@ -120,21 +118,22 @@ src/
 ├── lib/
 │   ├── server/
 │   │   ├── agents.ts                        ← Agent discovery (AGENT.yaml + SYSTEM.md)
-│   │   ├── websocket.ts                     ← WS handler, routes ClientMessage → machine
+│   │   ├── websocket.ts                     ← WS handler, routes ClientMessage → router
+│   │   ├── sessionFactory.ts                ← SDK session creation + Pi extension composition
+│   │   ├── conversationFactory.ts           ← Domain types, WS utils, context helpers
 │   │   ├── machines/
-│   │   │   ├── sessionManagerMachine.ts      ← CORE: session lifecycle, SDK orchestration
-│   │   │   ├── conversationActor.ts          ← Per-conversation child actor (when decomposed)
+│   │   │   ├── sessionRouterMachine.ts       ← ROUTER: client connections, spawns children
+│   │   │   ├── conversationMachine.ts        ← CHILD: one SDK session lifecycle
 │   │   │   ├── historyMachine.ts             ← Session history from disk
 │   │   │   └── index.ts
-│   │   └── conversationFactory.ts           ← Business logic: conversation creation
 │   ├── client/
 │   │   ├── machines/
-│   │   │   ├── chatMachine.ts               ← CORE: connection, routing, streaming
-│   │   │   ├── conversationActor.ts          ← Per-conversation child actor (when decomposed)
-│   │   │   ├── appMachine.ts                ← App-level state
+│   │   │   ├── chatRouterMachine.ts          ← ROUTER: WS transport, spawns children
+│   │   │   ├── conversationMachine.ts        ← CHILD: one conversation's messages + streaming
+│   │   │   ├── appMachine.ts                ← App-level state (theme, sidebar)
 │   │   │   └── index.ts
 │   │   ├── stores/                          ← Svelte stores (projections of machine state)
-│   │   │   ├── chatStore.ts
+│   │   │   ├── chatStore.ts                 ← Bridges router + children to Svelte reactivity
 │   │   │   └── appStore.ts
 │   │   ├── components/
 │   │   │   ├── Chat/                        ← Chat UI: messages, input, tool calls
@@ -146,8 +145,8 @@ src/
 │       │   ├── conversation.ts              ← Display types (DisplayMessage, Conversation)
 │       │   ├── sdk.ts                       ← SdkEvent type discriminated union
 │       │   └── index.ts
-│       ├── conversationReducer.ts           ← Business logic: message transformation
-│       └── displayMapper.ts                 ← Business logic: SDK messages → display messages
+│       ├── conversationReducer.ts           ← Pure: SDK event → conversation state transform
+│       └── displayMapper.ts                 ← Pure: SDK messages → DisplayMessage[]
 └── routes/
     ├── +layout.svelte
     ├── +page.svelte
@@ -158,9 +157,9 @@ src/
     └── settings/+page.svelte
 ```
 
-> **Note:** Files marked "when decomposed" and business logic files do not exist yet.
-> They represent the target architecture enforced by §4.2 and §8.
-> Create them when decomposing existing monoliths or adding new features.
+> **Mirror pairs:** sessionRouterMachine ↔ chatRouterMachine are mirrors.
+> conversationMachine (server) ↔ conversationMachine (client) are mirrors.
+> When editing one side, always read the counterpart.
 
 ---
 
@@ -170,7 +169,7 @@ Before writing ANY code change, execute these steps IN ORDER:
 
 1. **Read the target file** — the file you are about to modify
 2. **Read the types file** — `src/lib/shared/types/events.ts` or `conversation.ts` or `sdk.ts` depending on what you're touching
-3. **Read the counterpart machine** — if editing sessionManagerMachine, read chatMachine. If editing chatMachine, read sessionManagerMachine. They are mirrors.
+3. **Read the counterpart machine** — if editing sessionRouterMachine, read chatRouterMachine (and vice versa). If editing server conversationMachine, read client conversationMachine. They are mirrors.
 4. **Read the WS handler** — `src/lib/server/websocket.ts` if you're adding client message types
 5. **State the change plan** — briefly describe what events, states, actions, and files your change touches before writing code
 
@@ -220,7 +219,7 @@ export function applySdkEvent(messages: Message[], event: SdkEvent): Message[] {
   }
 }
 
-// chatMachine.ts (dumb orchestrator)
+// chatRouterMachine.ts or conversationMachine.ts (dumb orchestrator)
 actions: {
   handleSdkEvent: assign({
     messages: ({ context, event }) => applySdkEvent(context.messages, event)
@@ -309,9 +308,9 @@ When changing agent behavior, modify the agent's SYSTEM.md file — not the mach
 1. Add type to `src/lib/shared/types/events.ts` (ClientMessage union)
 2. Add corresponding ServerMessage type if the server responds
 3. Add route case in `src/lib/server/websocket.ts` → `routeMessage()`
-4. Add event type to SessionManagerMachine (event union + handler)
-5. Add event type to ChatMachine (event union + handler)
-6. Add forwarder action in ChatMachine if client-initiated
+4. Add event type to SessionRouterMachine (event union + handler)
+5. Add event type to ChatRouterMachine (event union + handler)
+6. Add forwarder action in ChatRouterMachine if client-initiated
 7. Update Svelte component to dispatch the event
 
 ### Adding a new state to a machine:
@@ -328,7 +327,7 @@ When changing agent behavior, modify the agent's SYSTEM.md file — not the mach
 1. Place in the correct directory under `src/lib/client/components/`
 2. Use Svelte 5 runes ($state, $derived, $effect) — not legacy Svelte stores directly
 3. Import types from `$lib/shared/types/` — never define local duplicates
-4. Dispatch events to the chatMachine via the store, never call WebSocket directly
+4. Dispatch events to the chatRouterMachine via the store, never call WebSocket directly
 
 ---
 
@@ -442,7 +441,7 @@ Do not leave cleanup for "later" — later never comes.
 
 ### 8.6 Cross-Machine Change Awareness
 
-**When modifying a machine that has a counterpart mirror (sessionManager ↔ chatMachine),
+**When modifying a machine that has a counterpart mirror (sessionRouter ↔ chatRouter),
 count the number of files your change touches. If the answer is > 4 files, you MUST
 extract the feature into its own child actor on both sides rather than adding it inline
 to both parent machines.**
