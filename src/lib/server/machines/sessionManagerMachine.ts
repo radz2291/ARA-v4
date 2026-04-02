@@ -14,7 +14,7 @@
  *   - No in-place mutation of context objects
  */
 
-import { setup, assign, fromPromise } from 'xstate';
+import { setup, assign, fromPromise, type ActorRefFrom } from 'xstate';
 import {
   createAgentSession,
   SessionManager as PiSessionManager,
@@ -27,7 +27,9 @@ import {
 } from '@mariozechner/pi-coding-agent';
 import type { WebSocket } from 'ws';
 import type { ServerMessage, ConversationSummary, SdkEvent } from '$lib/shared/types';
+import type { DisplayMessage, ToolCallDisplay } from '$lib/shared/types/conversation';
 import { loadAgentSystemPromptByName } from '$lib/server/agents';
+import type { AgentMessage } from '@mariozechner/pi-agent-core';
 
 // ============================================================
 // TYPES
@@ -57,8 +59,12 @@ export interface SessionManagerContext {
   conversations: Map<string, Conversation>;
   clients: Map<string, Client>;
   maxConversations: number;
-  pendingClientId: string | null;
-  pendingAgent: string | null;
+  // Pending state for async operations (session creation, resume, branch)
+  pending: {
+    clientId: string | null;
+    agent: string | null;
+    sessionPath: string | null;
+  } | null;
 }
 
 export type SessionManagerEvent =
@@ -69,10 +75,12 @@ export type SessionManagerEvent =
   | { type: 'SEND_MESSAGE'; conversationId: string; text: string; images?: import('$lib/shared/types').ImageContent[] }
   | { type: 'ABORT'; conversationId: string }
   | { type: 'SWITCH_CONVERSATION'; conversationId: string; clientId: string }
-  | { type: 'SET_AGENT'; conversationId: string; agent: string | null };
+  | { type: 'SET_AGENT'; conversationId: string; agent: string | null }
+  | { type: 'RESUME_SESSION'; clientId: string; sessionPath: string }
+  | { type: 'BRANCH_SESSION'; clientId: string; conversationId: string };
 
 // ============================================================
-// HELPERS (pure — no side effects)
+// HELPERS
 // ============================================================
 
 export function broadcastToClients(
@@ -95,21 +103,91 @@ export function sendToClient(client: Client, message: ServerMessage): void {
   }
 }
 
+/**
+ * Convert SDK messages from session history into DisplayMessage[] for the client.
+ */
+export function sdkMessagesToDisplayMessages(messages: AgentMessage[]): DisplayMessage[] {
+  const result: DisplayMessage[] = [];
+
+  for (const msg of messages) {
+    if (msg.role === 'user') {
+      const content = typeof msg.content === 'string'
+        ? msg.content
+        : msg.content
+            .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
+            .map((c) => c.text)
+            .join('\n');
+
+      result.push({
+        role: 'user',
+        id: crypto.randomUUID(),
+        content,
+        timestamp: msg.timestamp,
+      });
+    } else if (msg.role === 'assistant') {
+      let text = '';
+      let thinking = '';
+      const toolCalls: ToolCallDisplay[] = [];
+
+      for (const block of msg.content) {
+        if (block.type === 'text') {
+          text += block.text;
+        } else if (block.type === 'thinking') {
+          thinking += block.thinking;
+        } else if (block.type === 'toolCall') {
+          toolCalls.push({
+            id: block.id,
+            name: block.name,
+            args: block.arguments,
+            status: 'completed',
+          });
+        }
+      }
+
+      result.push({
+        role: 'assistant',
+        id: crypto.randomUUID(),
+        content: text,
+        thinking: thinking || undefined,
+        toolCalls,
+        timestamp: msg.timestamp,
+      });
+    }
+    // toolResult messages are represented inside the preceding assistant message's toolCalls
+  }
+
+  return result;
+}
+
+/**
+ * Extract a title from the first user message in an SDK message list.
+ */
+function deriveTitle(messages: AgentMessage[]): string {
+  const firstUser = messages.find(
+    (m): m is Extract<typeof m, { role: 'user' }> => m.role === 'user',
+  );
+  if (!firstUser) return 'Resumed Chat';
+  
+  let text = '';
+  if (typeof firstUser.content === 'string') {
+    text = firstUser.content;
+  } else if (Array.isArray(firstUser.content)) {
+    // Content is array of blocks — extract text blocks
+    text = firstUser.content
+      .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
+      .map((c) => c.text)
+      .join('\n');
+  }
+  
+  return text.slice(0, 50) + (text.length > 50 ? '…' : '') || 'Resumed Chat';
+}
+
 // ============================================================
 // SESSION CREATION
 // ============================================================
 
 /**
  * Create an SDK session with an optional agent.
- *
- * The agent's system prompt is injected via before_agent_start extension,
- * NOT via systemPromptOverride. This means:
- *   - The session is never destroyed when switching agents
- *   - The agent's personality takes effect on the NEXT turn
- *   - Conversation history is fully preserved
- *
- * The mutable agentRef is stored in a WeakMap keyed by session,
- * avoiding `(session as any)._araAgentRef`.
  */
 async function createSdkSession(agentName?: string | null): Promise<AgentSession> {
   const agentRef = { current: agentName ?? null };
@@ -117,10 +195,7 @@ async function createSdkSession(agentName?: string | null): Promise<AgentSession
   const agentExtensionFactory = (pi: ExtensionAPI): void => {
     pi.on('before_agent_start', (event: BeforeAgentStartEvent) => {
       const currentAgent = agentRef.current;
-
-      if (!currentAgent) {
-        return {};
-      }
+      if (!currentAgent) return {};
 
       const systemPrompt = loadAgentSystemPromptByName(currentAgent, process.cwd());
       if (!systemPrompt) {
@@ -145,15 +220,13 @@ async function createSdkSession(agentName?: string | null): Promise<AgentSession
   await loader.reload();
 
   const { session } = await createAgentSession({
-    sessionManager: PiSessionManager.inMemory(),
+    sessionManager: PiSessionManager.create(process.cwd()),
     authStorage: AuthStorage.create(),
     modelRegistry: new ModelRegistry(AuthStorage.create()),
     resourceLoader: loader,
   });
 
-  // Store the agentRef in the WeakMap — no `as any` on session
   sessionAgentRefs.set(session, agentRef);
-
   return session;
 }
 
@@ -170,40 +243,117 @@ function updateSessionAgent(session: AgentSession, agentName: string | null): vo
 
 /**
  * Subscribe a session's SDK events to the broadcast pipeline.
- * Called as a side effect (not inside assign).
+ * Uses the actor's getSnapshot() to read fresh Maps on every event.
  */
 function subscribeSessionEvents(
   session: AgentSession,
   conversationId: string,
-  conversations: Map<string, Conversation>,
-  clients: Map<string, Client>,
+  actor: ActorRefFrom<typeof sessionManagerMachine>,
 ): void {
   session.subscribe((sdkEvent) => {
+    const { conversations, clients } = actor.getSnapshot().context;
     const conv = conversations.get(conversationId);
-    if (conv) {
-      if (sdkEvent.type === 'auto_retry_start') {
-        console.log('[SessionManager] Retry:', (sdkEvent as { errorMessage?: string }).errorMessage);
+    if (!conv) return;
+
+    if (sdkEvent.type === 'auto_retry_start') {
+      console.log('[SessionManager] Retry:', (sdkEvent as { errorMessage?: string }).errorMessage);
+    }
+    if (sdkEvent.type === 'auto_retry_end') {
+      const retryEvent = sdkEvent as { success?: boolean; finalError?: string };
+      if (!retryEvent.success) {
+        const errorMsg = retryEvent.finalError || 'Request failed';
+        console.error('[SessionManager] Failed:', errorMsg);
+        broadcastToClients(clients, conv.clientIds, {
+          type: 'ERROR',
+          message: errorMsg,
+          conversationId,
+          code: 'API_ERROR',
+        });
       }
-      if (sdkEvent.type === 'auto_retry_end') {
-        const retryEvent = sdkEvent as { success?: boolean; finalError?: string };
-        if (!retryEvent.success) {
-          const errorMsg = retryEvent.finalError || 'Request failed';
-          console.error('[SessionManager] Failed:', errorMsg);
-          broadcastToClients(clients, conv.clientIds, {
-            type: 'ERROR',
-            message: errorMsg,
-            conversationId,
-            code: 'API_ERROR',
-          });
-        }
-      }
-      broadcastToClients(clients, conv.clientIds, {
-        type: 'SDK_EVENT',
-        conversationId,
-        event: sdkEvent as SdkEvent,
+    }
+    broadcastToClients(clients, conv.clientIds, {
+      type: 'SDK_EVENT',
+      conversationId,
+      event: sdkEvent as SdkEvent,
+    });
+  });
+}
+
+/**
+ * Helper: find the client whose activeConversationId matches the given id.
+ */
+function findClientForConversation(
+  clients: Map<string, Client>,
+  conversationId: string,
+): Client | null {
+  for (const [, client] of clients) {
+    if (client.activeConversationId === conversationId) return client;
+  }
+  return null;
+}
+
+// ============================================================
+// INLINE ACTION HELPERS
+// ============================================================
+
+/**
+ * Common pattern: register a new conversation, update client's active id,
+ * clear pending state. Returns new context.
+ */
+function registerConversation(
+  context: SessionManagerContext,
+  id: string,
+  session: AgentSession,
+  title: string,
+  agent: string | null,
+): SessionManagerContext {
+  if (!context.pending?.clientId) {
+    console.error('[SessionManager] No pending client');
+    return { ...context, pending: null };
+  }
+
+  const clientId = context.pending.clientId;
+
+  const conversation: Conversation = {
+    id,
+    session,
+    title,
+    clientIds: new Set([clientId]),
+    agent,
+    createdAt: new Date(),
+  };
+
+  const newConversations = new Map(context.conversations);
+  newConversations.set(id, conversation);
+
+  const client = context.clients.get(clientId);
+  const newClients = new Map(context.clients);
+  if (client) {
+    newClients.set(clientId, { ...client, activeConversationId: id });
+  }
+
+  return {
+    ...context,
+    conversations: newConversations,
+    clients: newClients,
+    pending: null,
+  };
+}
+
+/**
+ * Send error to pending client and clear pending state.
+ */
+function sendErrorAndClearPending(context: SessionManagerContext, error: unknown): SessionManagerContext {
+  if (context.pending?.clientId) {
+    const client = context.clients.get(context.pending.clientId);
+    if (client) {
+      sendToClient(client, {
+        type: 'ERROR',
+        message: String(error),
       });
     }
-  });
+  }
+  return { ...context, pending: null };
 }
 
 // ============================================================
@@ -219,10 +369,39 @@ export const sessionManagerMachine = setup({
     createSdkSession: fromPromise(({ input }: { input: { agent?: string } }) =>
       createSdkSession(input.agent),
     ),
+    resumeSdkSession: fromPromise(async ({ input }: { input: { sessionPath: string } }) => {
+      const sessionMgr = PiSessionManager.open(input.sessionPath);
+      const history = sessionMgr.buildSessionContext();
+      const loader = new DefaultResourceLoader({ cwd: process.cwd() });
+      await loader.reload();
+
+      const { session } = await createAgentSession({
+        sessionManager: sessionMgr,
+        authStorage: AuthStorage.create(),
+        modelRegistry: new ModelRegistry(AuthStorage.create()),
+        resourceLoader: loader,
+      });
+
+      return { session, historyMessages: history.messages };
+    }),
+    branchSdkSession: fromPromise(async ({ input }: { input: { sourcePath: string } }) => {
+      const forked = PiSessionManager.forkFrom(input.sourcePath, process.cwd());
+      const loader = new DefaultResourceLoader({ cwd: process.cwd() });
+      await loader.reload();
+
+      const { session } = await createAgentSession({
+        sessionManager: forked,
+        authStorage: AuthStorage.create(),
+        modelRegistry: new ModelRegistry(AuthStorage.create()),
+        resourceLoader: loader,
+      });
+
+      return session;
+    }),
   },
   actions: {
     // ===========================================================
-    // CLIENT_CONNECTED — pure assign + separate side effect
+    // CLIENT_CONNECTED
     // ===========================================================
 
     assignClientConnected: assign(({ context, event }) => {
@@ -234,7 +413,6 @@ export const sessionManagerMachine = setup({
         activeConversationId: null,
       });
 
-      // Immutable: create new Sets for each conversation's clientIds
       const newConversations = new Map(context.conversations);
       for (const [id, conv] of newConversations) {
         newConversations.set(id, {
@@ -274,7 +452,7 @@ export const sessionManagerMachine = setup({
     },
 
     // ===========================================================
-    // CLIENT_DISCONNECTED — pure assign + separate side effect
+    // CLIENT_DISCONNECTED
     // ===========================================================
 
     assignClientDisconnected: assign(({ context, event }) => {
@@ -283,7 +461,6 @@ export const sessionManagerMachine = setup({
       const newClients = new Map(context.clients);
       newClients.delete(event.clientId);
 
-      // Immutable: create new Sets without the disconnected client
       const newConversations = new Map(context.conversations);
       for (const [id, conv] of newConversations) {
         if (conv.clientIds.has(event.clientId)) {
@@ -302,20 +479,48 @@ export const sessionManagerMachine = setup({
     },
 
     // ===========================================================
-    // CREATE_CONVERSATION — pure assign only
+    // CREATE_CONVERSATION — store pending client
     // ===========================================================
 
     assignPendingClient: assign(({ context, event }) => {
       if (event.type !== 'CREATE_CONVERSATION') return context;
       return {
         ...context,
-        pendingClientId: event.clientId,
-        pendingAgent: event.agent ?? null,
+        pending: { clientId: event.clientId, agent: event.agent ?? null, sessionPath: null },
       };
     }),
 
     // ===========================================================
-    // DISPOSE_CONVERSATION — pure assign + side effects
+    // RESUME_SESSION — store pending resume info
+    // ===========================================================
+
+    assignPendingResume: assign(({ context, event }) => {
+      if (event.type !== 'RESUME_SESSION') return context;
+      return {
+        ...context,
+        pending: { clientId: event.clientId, agent: null, sessionPath: event.sessionPath },
+      };
+    }),
+
+    // ===========================================================
+    // BRANCH_SESSION — store pending branch info
+    // ===========================================================
+
+    assignPendingBranch: assign(({ context, event }) => {
+      if (event.type !== 'BRANCH_SESSION') return context;
+      // Find the source conversation's session file path
+      const conv = context.conversations.get(event.conversationId);
+      if (!conv) return context;
+      const sessionFile = conv.session.sessionFile;
+      if (!sessionFile) return context;
+      return {
+        ...context,
+        pending: { clientId: event.clientId, agent: conv.agent, sessionPath: sessionFile },
+      };
+    }),
+
+    // ===========================================================
+    // DISPOSE_CONVERSATION
     // ===========================================================
 
     assignDisposeConversation: assign(({ context, event }) => {
@@ -342,7 +547,7 @@ export const sessionManagerMachine = setup({
     },
 
     // ===========================================================
-    // SEND_MESSAGE — side effect only (no context mutation)
+    // SEND_MESSAGE
     // ===========================================================
 
     effectSendMessage: ({ context, event }) => {
@@ -357,7 +562,7 @@ export const sessionManagerMachine = setup({
     },
 
     // ===========================================================
-    // ABORT — side effect only (no context mutation)
+    // ABORT
     // ===========================================================
 
     effectAbort: ({ context, event }) => {
@@ -370,7 +575,7 @@ export const sessionManagerMachine = setup({
     },
 
     // ===========================================================
-    // SWITCH_CONVERSATION — pure assign + side effect
+    // SWITCH_CONVERSATION
     // ===========================================================
 
     assignSwitchConversation: assign(({ context, event }) => {
@@ -401,7 +606,7 @@ export const sessionManagerMachine = setup({
     },
 
     // ===========================================================
-    // SET_AGENT — pure assign + side effects
+    // SET_AGENT
     // ===========================================================
 
     assignSetAgent: assign(({ context, event }) => {
@@ -451,6 +656,11 @@ export const sessionManagerMachine = setup({
       }
       return false;
     },
+    branchSourceExists: ({ context, event }) => {
+      if (event.type !== 'BRANCH_SESSION') return false;
+      const conv = context.conversations.get(event.conversationId);
+      return !!conv && !!conv.session.sessionFile;
+    },
   },
 }).createMachine({
   id: 'session-manager',
@@ -459,8 +669,7 @@ export const sessionManagerMachine = setup({
     conversations: new Map(),
     clients: new Map(),
     maxConversations: 20,
-    pendingClientId: null,
-    pendingAgent: null,
+    pending: null,
   },
   states: {
     ready: {
@@ -475,6 +684,15 @@ export const sessionManagerMachine = setup({
           guard: 'belowMaxConversations',
           target: 'creatingConversation',
           actions: ['assignPendingClient'],
+        },
+        RESUME_SESSION: {
+          target: 'resumingSession',
+          actions: ['assignPendingResume'],
+        },
+        BRANCH_SESSION: {
+          guard: 'branchSourceExists',
+          target: 'branchingSession',
+          actions: ['assignPendingBranch'],
         },
         DISPOSE_CONVERSATION: {
           guard: 'conversationExists',
@@ -498,91 +716,44 @@ export const sessionManagerMachine = setup({
         },
       },
     },
+
+    // ===========================================================
+    // CREATING CONVERSATION — async SDK session creation
+    // ===========================================================
     creatingConversation: {
       invoke: {
         src: 'createSdkSession',
-        input: ({ context }) => ({ agent: context.pendingAgent ?? undefined }),
+        input: ({ context }) => ({ agent: context.pending?.agent ?? undefined }),
         onDone: {
           target: 'ready',
           actions: [
-            // Inline actions for invoke onDone — event is { type: 'xstate.done.actor.*', output: ... }
-            // We use inline actions here because setup() action types only include
-            // SessionManagerEvent, not XState's internal invoke events.
             assign(({ context, event }: { context: SessionManagerContext; event: any }) => {
               const session: AgentSession = event.output;
-              const clientId = context.pendingClientId;
-
-              if (!clientId) {
-                console.error('[SessionManager] No pending client for conversation creation');
-                return { ...context, pendingClientId: null, pendingAgent: null };
-              }
-
               const id = crypto.randomUUID();
-
-              const conversation: Conversation = {
-                id,
-                session,
-                title: 'New Chat',
-                clientIds: new Set([clientId]),
-                agent: context.pendingAgent,
-                createdAt: new Date(),
-              };
-
-              const newConversations = new Map(context.conversations);
-              newConversations.set(id, conversation);
-
-              const client = context.clients.get(clientId);
-              const newClients = new Map(context.clients);
-              if (client) {
-                newClients.set(clientId, { ...client, activeConversationId: id });
-              }
-
               console.log(
-                `[SessionManager] Conversation created: ${id}${context.pendingAgent ? ` (agent: ${context.pendingAgent})` : ''}`,
+                `[SessionManager] Conversation created: ${id}${context.pending?.agent ? ` (agent: ${context.pending.agent})` : ''}`,
               );
-
-              return {
-                ...context,
-                conversations: newConversations,
-                clients: newClients,
-                pendingClientId: null,
-                pendingAgent: null,
-              };
+              return registerConversation(context, id, session, 'New Chat', context.pending?.agent ?? null);
             }),
-            // Side effect: subscribe SDK events + send CONVERSATION_CREATED to client
-            ({ context, event }: { context: SessionManagerContext; event: any }) => {
+            ({ context, event, self }: { context: SessionManagerContext; event: any; self: any }) => {
               const session: AgentSession = event.output;
-
-              // Find the conversation we just created by matching the session
-              let convId: string | null = null;
-              let conv: Conversation | null = null;
-              for (const [id, c] of context.conversations) {
-                if (c.session === session) {
-                  convId = id;
-                  conv = c;
-                  break;
-                }
-              }
-
-              if (convId && conv) {
-                subscribeSessionEvents(session, convId, context.conversations, context.clients);
-
-                // Find the client (pendingClientId was cleared by assign, but the client's
-                // activeConversationId was set, so we can look up by that)
-                for (const [, client] of context.clients) {
-                  if (client.activeConversationId === convId) {
-                    const summary: ConversationSummary = {
-                      id: conv.id,
-                      title: conv.title,
-                      createdAt: conv.createdAt.toISOString(),
-                      agent: conv.agent || undefined,
-                    };
+              // Find the newly registered conversation by matching session
+              for (const [convId, conv] of context.conversations) {
+                if (conv.session === session) {
+                  subscribeSessionEvents(session, convId, self);
+                  const client = findClientForConversation(context.clients, convId);
+                  if (client) {
                     sendToClient(client, {
                       type: 'CONVERSATION_CREATED',
-                      conversation: summary,
+                      conversation: {
+                        id: conv.id,
+                        title: conv.title,
+                        createdAt: conv.createdAt.toISOString(),
+                        agent: conv.agent || undefined,
+                      },
                     });
-                    break;
                   }
+                  break;
                 }
               }
             },
@@ -591,22 +762,138 @@ export const sessionManagerMachine = setup({
         onError: {
           target: 'ready',
           actions: [
-            // Send error to pending client, then clear pending state
-            ({ context, event }: { context: SessionManagerContext; event: any }) => {
-              const clientId = context.pendingClientId;
-              if (clientId) {
-                const client = context.clients.get(clientId);
-                if (client) {
-                  sendToClient(client, {
-                    type: 'ERROR',
-                    message: `Failed to create conversation: ${String(event.error)}`,
-                  });
+            assign(({ context, event }: { context: SessionManagerContext; event: any }) =>
+              sendErrorAndClearPending(context, `Failed to create conversation: ${String(event.error)}`),
+            ),
+          ],
+        },
+      },
+    },
+
+    // ===========================================================
+    // RESUMING SESSION — reopen a past session from disk
+    // ===========================================================
+    resumingSession: {
+      invoke: {
+        src: 'resumeSdkSession',
+        input: ({ context }) => ({ sessionPath: context.pending!.sessionPath! }),
+        onDone: {
+          target: 'ready',
+          actions: [
+            assign(({ context, event }: { context: SessionManagerContext; event: any }) => {
+              const { session, historyMessages } = event.output as {
+                session: AgentSession;
+                historyMessages: AgentMessage[];
+              };
+              const id = crypto.randomUUID();
+              const title = deriveTitle(historyMessages);
+              const newCtx = registerConversation(context, id, session, title, null);
+
+              // Attach display messages to context temporarily for the effect action
+              const displayMessages = sdkMessagesToDisplayMessages(historyMessages);
+              (newCtx as any)._resumeMessages = displayMessages;
+
+              console.log(
+                `[SessionManager] Session resumed: ${id} (from ${context.pending?.sessionPath})`,
+              );
+              return newCtx;
+            }),
+            ({ context, event, self }: { context: SessionManagerContext; event: any; self: any }) => {
+              const { session, historyMessages } = event.output as {
+                session: AgentSession;
+                historyMessages: AgentMessage[];
+              };
+              const displayMessages: DisplayMessage[] = (context as any)._resumeMessages;
+              delete (context as any)._resumeMessages;
+
+              // Find the newly registered conversation by matching session
+              for (const [convId, conv] of context.conversations) {
+                if (conv.session === session) {
+                  subscribeSessionEvents(session, convId, self);
+
+                  const client = findClientForConversation(context.clients, convId);
+                  if (client) {
+                    sendToClient(client, {
+                      type: 'SESSION_RESUMED',
+                      conversation: {
+                        id: conv.id,
+                        title: conv.title,
+                        createdAt: conv.createdAt.toISOString(),
+                      },
+                      messages: displayMessages,
+                    });
+                  }
+                  break;
                 }
               }
             },
-            assign(({ context }: { context: SessionManagerContext }) => {
-              return { ...context, pendingClientId: null, pendingAgent: null };
+          ],
+        },
+        onError: {
+          target: 'ready',
+          actions: [
+            assign(({ context, event }: { context: SessionManagerContext; event: any }) =>
+              sendErrorAndClearPending(context, `Failed to resume session: ${String(event.error)}`),
+            ),
+          ],
+        },
+      },
+    },
+
+    // ===========================================================
+    // BRANCHING SESSION — fork an active conversation
+    // ===========================================================
+    branchingSession: {
+      invoke: {
+        src: 'branchSdkSession',
+        input: ({ context }) => ({ sourcePath: context.pending!.sessionPath! }),
+        onDone: {
+          target: 'ready',
+          actions: [
+            assign(({ context, event }: { context: SessionManagerContext; event: any }) => {
+              const session: AgentSession = event.output;
+              const id = crypto.randomUUID();
+
+              // Derive title from the source conversation
+              const sourceConv = [...context.conversations.values()].find(
+                (c) => c.session.sessionFile === context.pending?.sessionPath,
+              );
+              const title = sourceConv ? `Branch of ${sourceConv.title}` : 'Branched Chat';
+
+              console.log(`[SessionManager] Session branched: ${id}`);
+              return registerConversation(context, id, session, title, context.pending?.agent ?? null);
             }),
+            ({ context, event, self }: { context: SessionManagerContext; event: any; self: any }) => {
+              const session: AgentSession = event.output;
+
+              for (const [convId, conv] of context.conversations) {
+                if (conv.session === session) {
+                  subscribeSessionEvents(session, convId, self);
+
+                  const client = findClientForConversation(context.clients, convId);
+                  if (client) {
+                    sendToClient(client, {
+                      type: 'CONVERSATION_CREATED',
+                      conversation: {
+                        id: conv.id,
+                        title: conv.title,
+                        createdAt: conv.createdAt.toISOString(),
+                        agent: conv.agent || undefined,
+                      },
+                    });
+                  }
+                  break;
+                }
+              }
+            },
+          ],
+        },
+        onError: {
+          target: 'ready',
+          actions: [
+            assign(({ context, event }: { context: SessionManagerContext; event: any }) =>
+              sendErrorAndClearPending(context, `Failed to branch session: ${String(event.error)}`),
+            ),
           ],
         },
       },

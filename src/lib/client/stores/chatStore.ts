@@ -43,6 +43,11 @@ export const isStreaming = derived({ subscribe }, ($s) =>
   $s.matches({ online: 'streaming' }),
 );
 
+/** True when reconnection failed (max attempts exceeded) */
+export const reconnectFailed = derived({ subscribe }, ($s) =>
+  $s.matches({ disconnected: 'failed' }),
+);
+
 /** Conversations sorted by updatedAt (newest first) */
 export const conversations = derived({ subscribe }, ($s): Conversation[] => {
   const convs = Array.from($s.context.conversations.values());
@@ -124,8 +129,20 @@ export function loadHistory() {
   actor.send({ type: 'LOAD_HISTORY' });
 }
 
+export function resumeSession(sessionPath: string) {
+  actor.send({ type: 'RESUME_SESSION', sessionPath });
+}
+
+export function branchSession(conversationId: string) {
+  actor.send({ type: 'BRANCH_SESSION', conversationId });
+}
+
 export function clearError() {
   actor.send({ type: 'CLEAR_ERROR' });
+}
+
+export function reconnect() {
+  actor.send({ type: 'CONNECT' });
 }
 
 // Expose raw subscribe for advanced usage

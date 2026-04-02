@@ -51,6 +51,20 @@ export interface UnknownSdkEvent {
 /** Full union — use KnownSdkEvent in switch statements for full narrowing. */
 export type SdkEvent = KnownSdkEvent | UnknownSdkEvent;
 
+/** Type guard: narrows SdkEvent to KnownSdkEvent for proper switch narrowing. */
+export function isKnownSdkEvent(event: SdkEvent): event is KnownSdkEvent {
+  return typeof event.type === 'string' && knownTypes.has(event.type);
+}
+const knownTypes = new Set([
+  'message_start',
+  'message_update',
+  'tool_execution_start',
+  'tool_execution_end',
+  'agent_end',
+  'auto_retry_start',
+  'auto_retry_end',
+]);
+
 // ============================================================
 // HELPERS: Type-safe event checks
 // ============================================================

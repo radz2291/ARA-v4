@@ -151,8 +151,20 @@ function routeMessage(
       handleLoadHistory(clientId, sessionManager);
       break;
 
-    case 'FORK_SESSION':
-      console.log('[WebSocket] FORK_SESSION not yet implemented');
+    case 'RESUME_SESSION':
+      sessionManager.send({
+        type: 'RESUME_SESSION',
+        clientId,
+        sessionPath: msg.sessionPath,
+      });
+      break;
+
+    case 'BRANCH_SESSION':
+      sessionManager.send({
+        type: 'BRANCH_SESSION',
+        clientId,
+        conversationId: msg.conversationId,
+      });
       break;
   }
 }

@@ -71,6 +71,16 @@ export interface ForkSessionMessage {
   sessionPath: string;
 }
 
+export interface ResumeSessionMessage {
+  type: 'RESUME_SESSION';
+  sessionPath: string;
+}
+
+export interface BranchSessionMessage {
+  type: 'BRANCH_SESSION';
+  conversationId: string;
+}
+
 export type ClientMessage =
   | CreateConversationMessage
   | SendMessageMessage
@@ -80,7 +90,9 @@ export type ClientMessage =
   | SetAgentMessage
   | ListAgentsMessage
   | LoadHistoryMessage
-  | ForkSessionMessage;
+  | ForkSessionMessage
+  | ResumeSessionMessage
+  | BranchSessionMessage;
 
 // ============================================================
 // SERVER → CLIENT MESSAGES
@@ -119,6 +131,12 @@ export interface HistoryLoadedMessage {
   sessions: SessionInfo[];
 }
 
+export interface SessionResumedMessage {
+  type: 'SESSION_RESUMED';
+  conversation: ConversationSummary;
+  messages: import('./conversation').DisplayMessage[];
+}
+
 export interface ConversationsListMessage {
   type: 'CONVERSATIONS_LIST';
   conversations: ConversationSummary[];
@@ -145,6 +163,7 @@ export type ServerMessage =
   | AgentsListMessage
   | SdkEventMessage
   | HistoryLoadedMessage
+  | SessionResumedMessage
   | ErrorMessage;
 
 // ============================================================

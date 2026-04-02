@@ -22,7 +22,8 @@ import type {
   AgentInfo,
   SessionInfo,
 } from '$lib/shared/types';
-import type { SdkEvent } from '$lib/shared/types/sdk';
+import type { SdkEvent, KnownSdkEvent } from '$lib/shared/types/sdk';
+import { isKnownSdkEvent } from '$lib/shared/types/sdk';
 import type {
   Conversation,
   AssistantMessage,
@@ -74,6 +75,8 @@ type ClientActionEvent =
   | { type: 'SET_AGENT'; conversationId: string; agent: string | null }
   | { type: 'LIST_AGENTS' }
   | { type: 'LOAD_HISTORY' }
+  | { type: 'RESUME_SESSION'; sessionPath: string }
+  | { type: 'BRANCH_SESSION'; conversationId: string }
   | { type: 'SET_INPUT'; text: string }
   | { type: 'CLEAR_INPUT' }
   | { type: 'CLEAR_ERROR' }
@@ -97,6 +100,7 @@ type ServerEvent =
   | { type: 'SDK_EVENT'; conversationId: string; event: SdkEvent }
   | { type: 'AGENTS_LIST'; agents: AgentInfo[] }
   | { type: 'HISTORY_LOADED'; sessions: SessionInfo[] }
+  | { type: 'SESSION_RESUMED'; conversation: ConversationSummary; messages: import('$lib/shared/types/conversation').DisplayMessage[] }
   | { type: 'ERROR'; message: string; conversationId?: string; code?: string };
 
 export type ChatEvent = ClientActionEvent | TransportEvent | ServerEvent | TransportSendEvent;
@@ -117,6 +121,7 @@ function unpackServerMessage(msg: ServerMessage): ServerEvent {
     case 'SDK_EVENT':
     case 'AGENTS_LIST':
     case 'HISTORY_LOADED':
+    case 'SESSION_RESUMED':
     case 'ERROR':
       return { ...msg } as ServerEvent;
     default:
@@ -182,15 +187,26 @@ function applySdkEvent(
   const conv = conversations.get(conversationId);
   if (!conv) return conversations;
 
+  // Narrow to known events — unknown events are forwarded to the client
+  // but don't affect conversation state.
+  if (!isKnownSdkEvent(sdkEvent)) return conversations;
+
+  return applyKnownSdkEvent(conversations, conversationId, sdkEvent);
+}
+
+function applyKnownSdkEvent(
+  conversations: Map<string, Conversation>,
+  conversationId: string,
+  sdkEvent: KnownSdkEvent,
+): Map<string, Conversation> {
+  const conv = conversations.get(conversationId);
+  if (!conv) return conversations;
+
   const newMessages = [...conv.messages];
   let newIsStreaming = conv.isStreaming;
   let newTitle = conv.title;
 
-  // We branch on the known event types only.
-  // Unknown events fall through the switch without effect.
-  const type = sdkEvent.type as string;
-
-  switch (type) {
+  switch (sdkEvent.type) {
     case 'message_start': {
       const existingIdx = newMessages.findIndex(
         (m) => m.role === 'assistant' && isAssistantMessage(m) && m.isStreaming,
@@ -206,10 +222,10 @@ function applySdkEvent(
       const lastIdx = newMessages.length - 1;
       const lastMsg = newMessages[lastIdx];
       if (lastMsg?.role === 'assistant' && isAssistantMessage(lastMsg) && lastMsg.isStreaming) {
-        const ame = (sdkEvent as any).assistantMessageEvent;
-        if (ame?.type === 'text_delta') {
+        const ame = sdkEvent.assistantMessageEvent;
+        if (ame.type === 'text_delta') {
           newMessages[lastIdx] = { ...lastMsg, content: lastMsg.content + ame.delta };
-        } else if (ame?.type === 'thinking_delta') {
+        } else if (ame.type === 'thinking_delta') {
           newMessages[lastIdx] = { ...lastMsg, thinking: (lastMsg.thinking || '') + ame.delta };
         }
       }
@@ -222,15 +238,14 @@ function applySdkEvent(
       );
       if (tIdx !== -1) {
         const msg = newMessages[tIdx] as AssistantMessage;
-        const e = sdkEvent as unknown as { toolCallId: string; toolName: string; args: Record<string, unknown> };
         newMessages[tIdx] = {
           ...msg,
           toolCalls: [
             ...msg.toolCalls,
             {
-              id: e.toolCallId,
-              name: e.toolName,
-              args: e.args,
+              id: sdkEvent.toolCallId,
+              name: sdkEvent.toolName,
+              args: sdkEvent.args,
               status: 'running' as const,
             },
           ],
@@ -245,14 +260,13 @@ function applySdkEvent(
       );
       if (teIdx !== -1) {
         const msg = newMessages[teIdx] as AssistantMessage;
-        const e = sdkEvent as unknown as { toolCallId: string; isError: boolean; result: unknown };
         const toolCalls = msg.toolCalls.map((tc) =>
-          tc.id === e.toolCallId
+          tc.id === sdkEvent.toolCallId
             ? {
                 ...tc,
-                status: (e.isError ? 'error' : 'completed') as 'error' | 'completed',
-                result: e.result,
-                error: e.isError ? String(e.result) : undefined,
+                status: (sdkEvent.isError ? 'error' : 'completed') as 'error' | 'completed',
+                result: sdkEvent.result,
+                error: sdkEvent.isError ? String(sdkEvent.result) : undefined,
               }
             : tc,
         );
@@ -463,6 +477,30 @@ export const chatMachine = setup({
       },
     }),
 
+    // --- Session Resume ---
+    handleSessionResumed: assign({
+      conversations: ({ context, event }) => {
+        assertEvent(event, 'SESSION_RESUMED');
+        const summary = event.conversation;
+        const conversation: Conversation = {
+          id: summary.id,
+          title: summary.title,
+          messages: event.messages,
+          agent: summary.agent || null,
+          isStreaming: false,
+          createdAt: new Date(summary.createdAt),
+          updatedAt: new Date(),
+        };
+        const newMap = new Map(context.conversations);
+        newMap.set(summary.id, conversation);
+        return newMap;
+      },
+      activeConversationId: ({ event }) => {
+        assertEvent(event, 'SESSION_RESUMED');
+        return event.conversation.id;
+      },
+    }),
+
     // --- Error ---
     setError: assign({
       error: ({ event }) => {
@@ -471,6 +509,9 @@ export const chatMachine = setup({
       },
     }),
     clearError: assign({ error: null }),
+    setMaxReconnectError: assign({
+      error: 'Connection lost. Click to reconnect.',
+    }),
 
     // --- Forward to server (needs context for conversationId) ---
     forwardSendMessage: sendTo('wsTransport', ({ context, event }) => {
@@ -534,6 +575,20 @@ export const chatMachine = setup({
       type: 'TRANSPORT_SEND' as const,
       payload: { type: 'LOAD_HISTORY' as const },
     })),
+    forwardResumeSession: sendTo('wsTransport', ({ event }) => {
+      assertEvent(event, 'RESUME_SESSION');
+      return {
+        type: 'TRANSPORT_SEND' as const,
+        payload: { type: 'RESUME_SESSION' as const, sessionPath: event.sessionPath },
+      };
+    }),
+    forwardBranchSession: sendTo('wsTransport', ({ event }) => {
+      assertEvent(event, 'BRANCH_SESSION');
+      return {
+        type: 'TRANSPORT_SEND' as const,
+        payload: { type: 'BRANCH_SESSION' as const, conversationId: event.conversationId },
+      };
+    }),
   },
   guards: {
     hasInput: ({ context }) => context.inputText.trim().length > 0,
@@ -582,12 +637,23 @@ export const chatMachine = setup({
         },
         reconnecting: {
           after: {
-            RECONNECT_DELAY: {
-              guard: 'canRetry',
-              target: '#chat.online',
-              actions: ['incrementReconnectAttempts'],
-            },
+            RECONNECT_DELAY: [
+              {
+                guard: 'canRetry',
+                target: '#chat.online',
+                actions: ['incrementReconnectAttempts'],
+              },
+              {
+                target: 'failed',
+                actions: ['setMaxReconnectError'],
+              },
+            ],
           },
+          on: {
+            CONNECT: '#chat.online',
+          },
+        },
+        failed: {
           on: {
             CONNECT: '#chat.online',
           },
@@ -620,6 +686,7 @@ export const chatMachine = setup({
         CONVERSATION_UPDATED: { actions: ['updateConversationAgent'] },
         AGENTS_LIST: { actions: ['setAgents'] },
         HISTORY_LOADED: { actions: ['setSessions'] },
+        SESSION_RESUMED: { actions: ['handleSessionResumed'] },
         ERROR: { actions: ['setError'] },
         // --- Client actions available in ANY online sub-state ---
         SET_INPUT: { actions: ['setInput'] },
@@ -644,6 +711,12 @@ export const chatMachine = setup({
         },
         LOAD_HISTORY: {
           actions: ['forwardLoadHistory'],
+        },
+        RESUME_SESSION: {
+          actions: ['forwardResumeSession'],
+        },
+        BRANCH_SESSION: {
+          actions: ['forwardBranchSession'],
         },
         DISCONNECT: 'disconnected.idle',
       },

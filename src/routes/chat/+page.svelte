@@ -1,16 +1,14 @@
 <script lang="ts">
   import ChatPage from '$lib/client/components/Chat/ChatPage.svelte';
-  import { activeConversationId, createConversation, chatSnapshot } from '$lib/client/stores/chatStore';
-  import { onMount } from 'svelte';
-  
-  // Auto-create conversation if none exists
-  onMount(() => {
-    // Small delay to let WebSocket connect
-    setTimeout(() => {
-      if (!$activeConversationId) {
-        createConversation();
-      }
-    }, 500);
+  import { activeConversationId, connected, createConversation } from '$lib/client/stores/chatStore';
+
+  // Auto-create conversation once connected when none exists
+  let created = $state(false);
+  $effect(() => {
+    if ($connected && !$activeConversationId && !created) {
+      created = true;
+      createConversation();
+    }
   });
 </script>
 

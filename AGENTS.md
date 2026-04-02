@@ -1,4 +1,25 @@
-# Universal Actor-System Development Guidelines (v2)
+# ARA-v4 Development Instructions
+
+This file defines the rules and patterns for working on ARA-v4 (Advanced Resolution Agent).
+Read this completely before making any code changes.
+
+---
+
+## 1. Architecture Overview
+
+```
+Single-process SvelteKit app
+├── HTTP server (port 3000) — serves UI via SvelteKit routes
+└── WebSocket server (port 8080) — real-time bidirectional communication
+
+Client ↔ WebSocket ↔ SessionManagerMachine ↔ Pi SDK
+```
+
+**Ports**: HTTP=3000, WS=8080. Localhost only.
+
+**Tech stack**: SvelteKit + Svelte 5, XState v5, TailwindCSS 3, Pi SDK, ws
+
+# Universal Actor-System Development Guidelines (xstate v5)
 
 This document defines how to design and implement scalable, event-driven systems using the actor model.
 
