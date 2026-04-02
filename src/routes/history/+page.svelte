@@ -8,17 +8,23 @@
   onMount(() => {
     if ($connected) {
       loadHistory();
-      // Give it a moment for the server response
+      // Watch for sessions to load
+      let handled = false;
       const unsub = sessions.subscribe(($sessions) => {
-        if ($sessions.length > 0 || !loading) {
+        if (handled) return;
+        if ($sessions.length > 0) {
+          handled = true;
           loading = false;
           unsub();
         }
       });
-      // Timeout fallback
+      // Timeout fallback — in case server has no sessions or is slow
       setTimeout(() => {
         loading = false;
       }, 3000);
+    } else {
+      // Not connected yet — just show empty state
+      loading = false;
     }
   });
 
