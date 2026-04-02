@@ -1,14 +1,18 @@
 /**
  * Chat Store
  *
- * Thin projection of chatMachine — NO business logic.
+ * Thin projection of chatRouterMachine — NO business logic.
  * Creates the actor, bridges to Svelte reactivity, and provides
  * derived stores + convenience send helpers for components.
+ *
+ * Child actor subscriptions ensure derived stores that depend on
+ * child state (activeConversation, isStreaming) update reactively.
  */
 
 import { writable, derived, type Readable } from 'svelte/store';
 import { createActor, type SnapshotFrom } from 'xstate';
-import { chatMachine, type ChatContext, type ChatEvent } from '$lib/client/machines/chatMachine';
+import { chatRouterMachine, type ChatRouterContext, type ChatRouterEvent } from '$lib/client/machines/chatRouterMachine';
+import { clientConversationMachine } from '$lib/client/machines/conversationMachine';
 import type { Conversation, DisplayMessage } from '$lib/shared/types/conversation';
 import type { AgentInfo, SessionInfo, ImageContent } from '$lib/shared/types';
 
@@ -16,13 +20,55 @@ import type { AgentInfo, SessionInfo, ImageContent } from '$lib/shared/types';
 // ACTOR + BRIDGE
 // ============================================================
 
-type ChatSnapshot = SnapshotFrom<typeof chatMachine>;
+type ChatSnapshot = SnapshotFrom<typeof chatRouterMachine>;
 
-const actor = createActor(chatMachine);
+const actor = createActor(chatRouterMachine);
 
-// Bridge: XState subscription → Svelte writable
-const { subscribe, set } = writable<ChatSnapshot>(actor.getSnapshot());
-actor.subscribe((snapshot) => set(snapshot));
+// Versioned wrapper — bumping version forces Svelte reactivity
+// even when only child state changed (not the router itself)
+interface StoreState {
+  snapshot: ChatSnapshot;
+  version: number;
+}
+
+let version = 0;
+const { subscribe, set } = writable<StoreState>({
+  snapshot: actor.getSnapshot(),
+  version: 0,
+});
+
+function notify() {
+  set({ snapshot: actor.getSnapshot(), version: ++version });
+}
+
+// Track child subscriptions for reactive derived stores
+const childSubs = new Map<string, () => void>();
+
+function syncChildren(snapshot: ChatSnapshot) {
+  const actors = snapshot.context.conversationActors;
+
+  // Subscribe to new children
+  for (const [id, ref] of actors) {
+    if (!childSubs.has(id)) {
+      const sub = ref.subscribe(() => notify());
+      childSubs.set(id, () => sub.unsubscribe());
+    }
+  }
+
+  // Unsubscribe from removed children
+  for (const [id, unsub] of childSubs) {
+    if (!actors.has(id)) {
+      unsub();
+      childSubs.delete(id);
+    }
+  }
+}
+
+// Router subscription → sync children + notify
+actor.subscribe((snapshot) => {
+  syncChildren(snapshot);
+  notify();
+});
 
 // ============================================================
 // DERIVED PROJECTIONS (read-only)
@@ -30,47 +76,75 @@ actor.subscribe((snapshot) => set(snapshot));
 
 /** True when in any `online` sub-state */
 export const connected = derived({ subscribe }, ($s) =>
-  $s.matches('online'),
+  $s.snapshot.matches('online'),
 );
 
 /** True when in `online.connecting` */
 export const connecting = derived({ subscribe }, ($s) =>
-  $s.matches({ online: 'connecting' }),
+  $s.snapshot.matches({ online: 'connecting' }),
 );
 
-/** True when in `online.streaming` */
-export const isStreaming = derived({ subscribe }, ($s) =>
-  $s.matches({ online: 'streaming' }),
-);
+/** True when the active child is streaming */
+export const isStreaming = derived({ subscribe }, ($s): boolean => {
+  const id = $s.snapshot.context.activeConversationId;
+  if (!id) return false;
+  const ref = $s.snapshot.context.conversationActors.get(id);
+  if (!ref) return false;
+  return ref.getSnapshot().matches('streaming');
+});
 
 /** True when reconnection failed (max attempts exceeded) */
 export const reconnectFailed = derived({ subscribe }, ($s) =>
-  $s.matches({ disconnected: 'failed' }),
+  $s.snapshot.matches({ disconnected: 'failed' }),
 );
 
-/** Conversations sorted by updatedAt (newest first) */
+/** Conversations sorted by updatedAt (newest first), read from child snapshots */
 export const conversations = derived({ subscribe }, ($s): Conversation[] => {
-  const convs = Array.from($s.context.conversations.values());
+  const convs: Conversation[] = [];
+  for (const [id, ref] of $s.snapshot.context.conversationActors) {
+    const snap = ref.getSnapshot();
+    convs.push({
+      id: snap.context.id,
+      title: snap.context.title,
+      messages: snap.context.messages,
+      agent: snap.context.agent,
+      isStreaming: snap.context.isStreaming,
+      createdAt: snap.context.createdAt,
+      updatedAt: snap.context.updatedAt,
+    });
+  }
   return convs.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 });
 
 export const activeConversationId = derived(
   { subscribe },
-  ($s) => $s.context.activeConversationId,
+  ($s) => $s.snapshot.context.activeConversationId,
 );
 
 export const activeConversation = derived(
   { subscribe },
   ($s): Conversation | undefined => {
-    const id = $s.context.activeConversationId;
-    return id ? $s.context.conversations.get(id) : undefined;
+    const id = $s.snapshot.context.activeConversationId;
+    if (!id) return undefined;
+    const ref = $s.snapshot.context.conversationActors.get(id);
+    if (!ref) return undefined;
+    const snap = ref.getSnapshot();
+    return {
+      id: snap.context.id,
+      title: snap.context.title,
+      messages: snap.context.messages,
+      agent: snap.context.agent,
+      isStreaming: snap.context.isStreaming,
+      createdAt: snap.context.createdAt,
+      updatedAt: snap.context.updatedAt,
+    };
   },
 );
 
-export const agents = derived({ subscribe }, ($s) => $s.context.agents);
-export const sessions = derived({ subscribe }, ($s) => $s.context.sessions);
-export const inputText = derived({ subscribe }, ($s) => $s.context.inputText);
-export const error = derived({ subscribe }, ($s) => $s.context.error);
+export const agents = derived({ subscribe }, ($s) => $s.snapshot.context.agents);
+export const sessions = derived({ subscribe }, ($s) => $s.snapshot.context.sessions);
+export const inputText = derived({ subscribe }, ($s) => $s.snapshot.context.inputText);
+export const error = derived({ subscribe }, ($s) => $s.snapshot.context.error);
 
 // ============================================================
 // CONVENIENCE SEND HELPERS
@@ -146,4 +220,4 @@ export function reconnect() {
 }
 
 // Expose raw subscribe for advanced usage
-export const chatSnapshot: Readable<ChatSnapshot> = { subscribe };
+export const chatSnapshot: Readable<StoreState> = { subscribe };

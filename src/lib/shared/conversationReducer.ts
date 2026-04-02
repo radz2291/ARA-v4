@@ -4,8 +4,9 @@
  * Pure functions that transform conversation state given SDK events.
  * Extracted from chatMachine — no XState dependency, independently testable.
  *
- * These functions take the conversations Map and return a new Map (immutable).
- * The machine simply delegates: assign({ conversations: ({ context, event }) => applySdkEvent(...) })
+ * Two public APIs:
+ *   applySdkEvent()               — Map<string, Conversation> based (router-level)
+ *   applySdkEventToConversation() — single Conversation (child actor)
  */
 
 import type { SdkEvent, KnownSdkEvent } from '$lib/shared/types/sdk';
@@ -29,25 +30,35 @@ export function applySdkEvent(
   const conv = conversations.get(conversationId);
   if (!conv) return conversations;
 
-  // Narrow to known events — unknown events are forwarded to the client
-  // but don't affect conversation state.
   if (!isKnownSdkEvent(sdkEvent)) return conversations;
 
-  return applyKnownSdkEvent(conversations, conversationId, sdkEvent);
+  const newConv = applyKnownSdkEventToConv(conv, sdkEvent);
+  const newConversations = new Map(conversations);
+  newConversations.set(conversationId, newConv);
+  return newConversations;
+}
+
+/**
+ * Apply an SDK event to a single Conversation object.
+ * Used by per-conversation child actors.
+ * Unknown events are returned unchanged.
+ */
+export function applySdkEventToConversation(
+  conv: Conversation,
+  sdkEvent: SdkEvent,
+): Conversation {
+  if (!isKnownSdkEvent(sdkEvent)) return conv;
+  return applyKnownSdkEventToConv(conv, sdkEvent);
 }
 
 // ============================================================
-// INTERNAL
+// INTERNAL — per-conversation transformation
 // ============================================================
 
-function applyKnownSdkEvent(
-  conversations: Map<string, Conversation>,
-  conversationId: string,
+function applyKnownSdkEventToConv(
+  conv: Conversation,
   sdkEvent: KnownSdkEvent,
-): Map<string, Conversation> {
-  const conv = conversations.get(conversationId);
-  if (!conv) return conversations;
-
+): Conversation {
   const newMessages = [...conv.messages];
   let newIsStreaming = conv.isStreaming;
   let newTitle = conv.title;
@@ -148,14 +159,11 @@ function applyKnownSdkEvent(
     }
   }
 
-  const newConversations = new Map(conversations);
-  newConversations.set(conversationId, {
+  return {
     ...conv,
     messages: newMessages,
     isStreaming: newIsStreaming,
     title: newTitle,
     updatedAt: new Date(),
-  });
-
-  return newConversations;
+  };
 }

@@ -7,5 +7,6 @@
 export { appMachine } from './appMachine';
 export type { AppContext, AppEvent, Theme } from './appMachine';
 
-export { chatMachine } from './chatMachine';
-export type { ChatContext, ChatEvent } from './chatMachine';
+export { chatRouterMachine } from './chatRouterMachine';
+export { clientConversationMachine } from './conversationMachine';
+export type { ChatRouterContext, ChatRouterEvent } from './chatRouterMachine';
