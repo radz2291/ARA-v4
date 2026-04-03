@@ -110,7 +110,9 @@ See `docs/ARCHITECTURE.md` for the full design.
 
 ## 2. Project File Map
 
-Memorize this structure. Always read relevant files before editing.
+This map shows the target structure. It may drift from filesystem reality as features
+are added — when it does, update this map as part of the change. If a file exists in
+the filesystem but not here, read it before editing and add it to the map.
 
 ```
 src/
@@ -295,7 +297,16 @@ Use XState states for behavior modeling. Do not add boolean flags to context for
 
 ### 4.6 Agent System Prompt Injection
 
-Agents are NOT recreated on switch. The `sessionAgentRefs` WeakMap stores the current agent name keyed by AgentSession. The `before_agent_start` extension hook reads this ref and appends the SYSTEM.md content per-turn.
+Agents are NOT recreated on switch. The `agentRef` object (`{ current: string | null }`) lives
+in the conversationMachine's context. The `before_agent_start` Pi extension hook closes over this
+ref and reads `agentRef.current` each turn. Switching agents mutates `agentRef.current` — no new
+session, no new extension factory.
+
+This is an intentional exception to §4.3: the assign action `assignSetAgent` mutates
+`context.agentRef.current` alongside returning the new context. This is acceptable because:
+1. The mutation is to a ref object specifically designed for this pattern
+2. The ref is owned by this actor — not shared across actors
+3. The alternative (WeakMap) was a §8.4 violation
 
 When changing agent behavior, modify the agent's SYSTEM.md file — not the machine code.
 
@@ -386,13 +397,27 @@ context: {
 
 ### 8.2 Event Handler Limit
 
-**Maximum 10 event types handled in a single machine.**
+**Entity machines: maximum 10 event types. Router machines: no hard limit, but apply the forwarder test.**
 
-Count the distinct `type` values in the machine's event union that have handlers
-in `on` blocks. Events handled by child actors do not count toward the parent's limit.
+An **entity machine** owns domain state (messages, streaming, session) and makes decisions.
+These MUST stay under 10 event types. If you exceed 10, a domain is leaking into the machine
+that belongs in a child actor.
 
-If a machine exceeds 10 event types, identify a coherent subdomain and extract it
-into a child actor that handles those events via `sendTo`/`receive`.
+A **router machine** owns no domain state — it spawns children and forwards events.
+Routers naturally handle many event types because forwarding IS the job. Instead of counting
+events, apply the **forwarder test**: for each event in a router's `on` block, the handler
+MUST be one of:
+
+1. **Forward to child** — `sendTo(childRef, event)`
+2. **Forward to transport** — `sendTo('transport', { type: 'TRANSPORT_SEND', payload })`
+3. **Spawn/destroy child** — assign that adds/removes from `conversationActors` Map
+4. **Trivial assign** — single-field context update with no branching logic
+
+If a handler does anything beyond these 4 categories (business logic, complex branching,
+state transitions beyond active/inactive), it's a domain concern that belongs in a child.
+
+**The smell to watch for:** a router handler that contains a `switch` statement, a loop
+with conditional logic, or more than 3 lines of code. That's an entity hiding in a router.
 
 ### 8.3 Action Count Limit
 
@@ -407,23 +432,44 @@ do not count individually.
 
 ### 8.4 No Module-Level Mutable State
 
-**Zero tolerance for mutable state outside actor context.**
+**Mutable state lives inside actors. Module-level state is forbidden except for initialization roots.**
 
 This includes:
 - Module-level `WeakMap`, `Map`, `Set`, arrays, or objects that accumulate state
 - Closures that capture and mutate variables across invocations
 - Singleton caches that grow unbounded
 
-If you need to associate external data with an actor (SDK sessions, WebSocket refs),
-store it in the child actor's context or use the spawn pattern:
-```
-// ✅ State lives inside the actor that owns it
-const conversationActor = setup({
-  context: { session: agentSession, agent: ref }
-})
+**Initialization roots** are the ONE exception. These are module-level variables that
+give the actor system its entry points. They are acceptable IF they meet ALL three criteria:
 
-// ❌ Module-level escape hatch
-const sessionRefs = new WeakMap() // outside any actor
+1. **Singleton** — created once, lives for the process lifetime (or explicitly stopped)
+2. **No growth** — does not accumulate entries over time (not a cache, not a registry)
+3. **Explicit lifecycle** — has a documented create/stop/shutdown path
+
+Examples of valid initialization roots:
+```ts
+// ✅ Singleton actor — created once, stopped on shutdown
+let routerActor: ActorRef | null = null;
+export function getRouter() { if (!routerActor) routerActor = createActor(routerMachine); return routerActor; }
+export function shutdown() { routerActor?.stop(); routerActor = null; }
+
+// ✅ Factory closure — mutable state encapsulated, not at module scope
+function createStore() {
+  let actor = createActor(machine); // inside closure, not module-level
+  return { start: () => actor.start(), stop: () => { actor.stop(); actor = null; } };
+}
+```
+
+Examples of violations:
+```ts
+// ❌ Accumulates without bound
+class SessionCache { sessions: Map<string, Session> = new Map(); }  // module-level
+
+// ❌ WeakMap escape hatch that bypasses actor context
+const sessionRefs = new WeakMap<AgentSession, string>();  // outside any actor
+
+// ❌ Shared mutable state accessed by multiple actors
+let currentAgent: string | null = null;  // should be in the owning actor's context
 ```
 
 ### 8.5 Unbounded Collection Guard
