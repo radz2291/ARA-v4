@@ -5,6 +5,7 @@
     connected,
     isStreaming,
     activeThinkingLevel,
+    activeAvailableThinkingLevels,
     activeUsage,
     createConversation,
     abort,
@@ -14,8 +15,6 @@
   import type { ThinkingLevel } from '$lib/shared/types';
   import MessageList from '$lib/client/components/Chat/MessageList.svelte';
   import ChatInput from '$lib/client/components/Chat/ChatInput.svelte';
-  
-  const thinkingLevels: ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
   function handleNewChat() {
     createConversation();
@@ -33,11 +32,15 @@
 
   function cycleThinkingLevel() {
     if (!$activeConversationId) return;
+    const levels = $activeAvailableThinkingLevels;
+    if (levels.length <= 1) return; // model doesn't support thinking
     const current = $activeThinkingLevel;
-    const idx = thinkingLevels.indexOf(current);
-    const next = thinkingLevels[(idx + 1) % thinkingLevels.length];
+    const idx = levels.indexOf(current);
+    const next = levels[(idx + 1) % levels.length];
     setThinkingLevel($activeConversationId, next);
   }
+
+  const thinkingSupported = $derived($activeAvailableThinkingLevels.length > 1);
 
   function formatTokens(count: number): string {
     if (count >= 1_000_000) return (count / 1_000_000).toFixed(1) + 'M';
@@ -73,22 +76,31 @@
     <div class="flex items-center justify-between px-4 py-2 border-b border-gray-700/50 bg-gray-900/30 shrink-0">
       <div class="flex items-center gap-2">
         <!-- Thinking Level -->
-        {#if $activeThinkingLevel !== 'off'}
-          <button
-            onclick={cycleThinkingLevel}
-            class="text-xs px-2 py-1 rounded-full bg-purple-600/20 text-purple-400 border border-purple-600/30 hover:bg-purple-600/30 transition-colors cursor-pointer"
-            title="Thinking level (click to cycle)"
-          >
-            {thinkingLabel($activeThinkingLevel)}
-          </button>
+        {#if thinkingSupported}
+          {#if $activeThinkingLevel !== 'off'}
+            <button
+              onclick={cycleThinkingLevel}
+              class="text-xs px-2 py-1 rounded-full bg-purple-600/20 text-purple-400 border border-purple-600/30 hover:bg-purple-600/30 transition-colors cursor-pointer"
+              title="Thinking level (click to cycle)"
+            >
+              {thinkingLabel($activeThinkingLevel)}
+            </button>
+          {:else}
+            <button
+              onclick={cycleThinkingLevel}
+              class="text-xs px-2 py-1 rounded-full bg-gray-700/50 text-gray-400 hover:bg-gray-700/70 hover:text-gray-300 transition-colors cursor-pointer"
+              title="Thinking level (click to cycle)"
+            >
+              🧠 off
+            </button>
+          {/if}
         {:else}
-          <button
-            onclick={cycleThinkingLevel}
-            class="text-xs px-2 py-1 rounded-full bg-gray-700/50 text-gray-400 hover:bg-gray-700/70 hover:text-gray-300 transition-colors cursor-pointer"
-            title="Thinking level (click to cycle)"
+          <span
+            class="text-xs px-2 py-1 rounded-full bg-gray-800/50 text-gray-600 cursor-default"
+            title="Thinking not supported by current model"
           >
-            🧠 off
-          </button>
+            🧠 —
+          </span>
         {/if}
         <!-- Agent -->
         {#if $activeConversation.agent}

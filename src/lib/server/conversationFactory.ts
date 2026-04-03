@@ -189,6 +189,7 @@ export function buildConversationCreatedMessage(
       createdAt: snap.context.createdAt.toISOString(),
       agent: snap.context.agent || undefined,
       thinkingLevel: snap.context.thinkingLevel,
+      availableThinkingLevels: snap.context.availableThinkingLevels,
       usage: snap.context.usage,
     },
   };
@@ -210,6 +211,7 @@ export function buildSessionResumedMessage(
       createdAt: snap.context.createdAt.toISOString(),
       agent: snap.context.agent || undefined,
       thinkingLevel: snap.context.thinkingLevel,
+      availableThinkingLevels: snap.context.availableThinkingLevels,
       usage: snap.context.usage,
     },
     messages: displayMessages,

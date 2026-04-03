@@ -81,7 +81,7 @@ type ServerEvent =
   | { type: 'AGENTS_LIST'; agents: AgentInfo[] }
   | { type: 'HISTORY_LOADED'; sessions: SessionInfo[] }
   | { type: 'SESSION_RESUMED'; conversation: ConversationSummary; messages: DisplayMessage[] }
-  | { type: 'THINKING_LEVEL_CHANGED'; conversationId: string; thinkingLevel: ThinkingLevel }
+  | { type: 'THINKING_LEVEL_CHANGED'; conversationId: string; thinkingLevel: ThinkingLevel; availableThinkingLevels: ThinkingLevel[] }
   | { type: 'ERROR'; message: string; conversationId?: string; code?: string };
 
 export type ChatRouterEvent = ClientActionEvent | TransportEvent | ServerEvent | TransportSendEvent;
@@ -199,6 +199,7 @@ export const chatRouterMachine = setup({
           createdAt: new Date(summary.createdAt),
           updatedAt: new Date(),
           thinkingLevel: summary.thinkingLevel ?? 'off',
+          availableThinkingLevels: summary.availableThinkingLevels ?? ['off'],
           usage: summary.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
         },
       });
@@ -226,6 +227,7 @@ export const chatRouterMachine = setup({
           createdAt: new Date(summary.createdAt),
           updatedAt: new Date(),
           thinkingLevel: summary.thinkingLevel ?? 'off',
+          availableThinkingLevels: summary.availableThinkingLevels ?? ['off'],
           usage: summary.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
         },
       });
@@ -261,6 +263,7 @@ export const chatRouterMachine = setup({
               createdAt: new Date(summary.createdAt),
               updatedAt: new Date(),
               thinkingLevel: summary.thinkingLevel ?? 'off',
+              availableThinkingLevels: summary.availableThinkingLevels ?? ['off'],
               usage: summary.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
             },
           });
@@ -337,7 +340,7 @@ export const chatRouterMachine = setup({
       },
       ({ event }) => {
         if (event.type !== 'THINKING_LEVEL_CHANGED') return {} as any;
-        return { type: 'SET_THINKING_LEVEL', thinkingLevel: event.thinkingLevel };
+        return { type: 'SET_THINKING_LEVEL', thinkingLevel: event.thinkingLevel, availableThinkingLevels: event.availableThinkingLevels };
       },
     ),
 

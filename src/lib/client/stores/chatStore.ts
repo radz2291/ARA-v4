@@ -106,6 +106,7 @@ function createChatStore() {
         createdAt: snap.context.createdAt,
         updatedAt: snap.context.updatedAt,
         thinkingLevel: snap.context.thinkingLevel,
+        availableThinkingLevels: snap.context.availableThinkingLevels,
         usage: snap.context.usage,
       });
     }
@@ -134,6 +135,7 @@ function createChatStore() {
         createdAt: snap.context.createdAt,
         updatedAt: snap.context.updatedAt,
         thinkingLevel: snap.context.thinkingLevel,
+        availableThinkingLevels: snap.context.availableThinkingLevels,
         usage: snap.context.usage,
       };
     },
@@ -152,6 +154,17 @@ function createChatStore() {
       const ref = $s.snapshot.context.conversationActors.get(id);
       if (!ref) return 'off';
       return ref.getSnapshot().context.thinkingLevel;
+    },
+  );
+
+  const activeAvailableThinkingLevels = derived(
+    { subscribe },
+    ($s): ThinkingLevel[] => {
+      const id = $s.snapshot.context.activeConversationId;
+      if (!id) return ['off'];
+      const ref = $s.snapshot.context.conversationActors.get(id);
+      if (!ref) return ['off'];
+      return ref.getSnapshot().context.availableThinkingLevels;
     },
   );
 
@@ -270,6 +283,7 @@ function createChatStore() {
     inputText,
     error,
     activeThinkingLevel,
+    activeAvailableThinkingLevels,
     activeUsage,
     chatSnapshot: { subscribe } as Readable<StoreState>,
 
@@ -314,6 +328,7 @@ export const sessions = store.sessions;
 export const inputText = store.inputText;
 export const error = store.error;
 export const activeThinkingLevel = store.activeThinkingLevel;
+export const activeAvailableThinkingLevels = store.activeAvailableThinkingLevels;
 export const activeUsage = store.activeUsage;
 export const chatSnapshot = store.chatSnapshot;
 

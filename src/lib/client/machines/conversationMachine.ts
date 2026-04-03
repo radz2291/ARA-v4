@@ -30,6 +30,7 @@ export interface ClientConversationContext {
   createdAt: Date;
   updatedAt: Date;
   thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -48,7 +49,7 @@ export type ClientConversationEvent =
   | { type: 'ABORT' }
   | { type: 'SET_TITLE'; title: string }
   | { type: 'SET_AGENT'; agent: string | null }
-  | { type: 'SET_THINKING_LEVEL'; thinkingLevel: ThinkingLevel };
+  | { type: 'SET_THINKING_LEVEL'; thinkingLevel: ThinkingLevel; availableThinkingLevels?: ThinkingLevel[] };
 
 export interface ClientConversationInput {
   id: string;
@@ -59,6 +60,7 @@ export interface ClientConversationInput {
   createdAt: Date;
   updatedAt: Date;
   thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -133,10 +135,13 @@ export const clientConversationMachine = setup({
       return { agent: event.agent };
     }),
 
-    // Update thinking level (from THINKING_LEVEL_CHANGED forwarded by router)
+    // Update thinking level + available levels (from THINKING_LEVEL_CHANGED forwarded by router)
     setThinkingLevel: assign(({ context, event }) => {
       if (event.type !== 'SET_THINKING_LEVEL') return {};
-      return { thinkingLevel: event.thinkingLevel };
+      return {
+        thinkingLevel: event.thinkingLevel,
+        ...(event.availableThinkingLevels ? { availableThinkingLevels: event.availableThinkingLevels } : {}),
+      };
     }),
   },
   guards: {
@@ -161,6 +166,7 @@ export const clientConversationMachine = setup({
     createdAt: input.createdAt,
     updatedAt: input.updatedAt,
     thinkingLevel: input.thinkingLevel ?? 'off',
+    availableThinkingLevels: input.availableThinkingLevels ?? ['off'],
     usage: input.usage ?? defaultUsage,
   }),
   // Root-level handlers — available in ALL states

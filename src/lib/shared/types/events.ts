@@ -120,6 +120,7 @@ export interface ConversationSummary {
   createdAt: string;
   agent?: string;
   thinkingLevel?: ThinkingLevel;
+  availableThinkingLevels?: ThinkingLevel[];
   usage?: UsageData;
 }
 
@@ -170,6 +171,7 @@ export interface ThinkingLevelChangedMessage {
   type: 'THINKING_LEVEL_CHANGED';
   conversationId: string;
   thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
 }
 
 export interface ErrorMessage {

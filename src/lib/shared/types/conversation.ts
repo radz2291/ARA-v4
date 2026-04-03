@@ -56,6 +56,7 @@ export interface Conversation {
   createdAt: Date;
   updatedAt: Date;
   thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
   usage: {
     inputTokens: number;
     outputTokens: number;

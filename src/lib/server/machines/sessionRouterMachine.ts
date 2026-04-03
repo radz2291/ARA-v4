@@ -70,6 +70,7 @@ function getConversationSummaries(context: SessionRouterContext): ConversationSu
       createdAt: snap.context.createdAt.toISOString(),
       agent: snap.context.agent || undefined,
       thinkingLevel: snap.context.thinkingLevel,
+      availableThinkingLevels: snap.context.availableThinkingLevels,
       usage: snap.context.usage,
     });
   }
@@ -220,6 +221,8 @@ export const sessionRouterMachine = setup({
           title: 'New Chat',
           clientIds: new Set([clientId]),
           createdAt: new Date(),
+          initialThinkingLevel: session.thinkingLevel,
+          initialAvailableThinkingLevels: session.getAvailableThinkingLevels(),
           broadcastFn: createBroadcastFn(self),
         },
       });
@@ -282,6 +285,7 @@ export const sessionRouterMachine = setup({
           displayMessages,
           initialUsage,
           initialThinkingLevel: session.thinkingLevel,
+          initialAvailableThinkingLevels: session.getAvailableThinkingLevels(),
           broadcastFn: createBroadcastFn(self),
         },
       });
@@ -340,6 +344,7 @@ export const sessionRouterMachine = setup({
           title,
           clientIds: new Set([clientId]),
           createdAt: new Date(),
+          initialAvailableThinkingLevels: session.getAvailableThinkingLevels(),
           broadcastFn: createBroadcastFn(self),
         },
       });

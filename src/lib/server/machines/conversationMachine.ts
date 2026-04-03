@@ -3,10 +3,6 @@
  *
  * Per-conversation child actor. Owns ONE SDK session, agent ref, client set,
  * and streaming lifecycle. Spawned by sessionRouterMachine.
- *
- * - agentRef lives in context → no WeakMap hack (§8.4 solved)
- * - SDK subscription runs as fromCallback → no cross-actor getSnapshot()
- * - session.dispose() in cleanup → automatic on child stop
  */
 
 import { setup, assign, fromCallback, stopChild } from 'xstate';
@@ -28,6 +24,7 @@ export interface ConversationContext {
   clientIds: Set<string>;
   createdAt: Date;
   thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -63,6 +60,7 @@ export interface ConversationSpawnInput {
   displayMessages?: DisplayMessage[];
   initialUsage?: ConversationContext['usage'];
   initialThinkingLevel?: ThinkingLevel;
+  initialAvailableThinkingLevels?: ThinkingLevel[];
   broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
 }
 
@@ -123,14 +121,12 @@ export const conversationMachine = setup({
     // --- SET_AGENT ---
     assignSetAgent: assign(({ context, event }) => {
       if (event.type !== 'SET_AGENT') return context;
-      // Mutate the ref object — extension factory closure sees this
       context.agentRef.current = event.agent;
       return { ...context, agent: event.agent };
     }),
 
     effectSetAgent: ({ context, event }) => {
       if (event.type !== 'SET_AGENT') return;
-      // Persist agent to session file so it survives resume
       context.session.sessionManager.appendCustomEntry('ara_agent', {
         agent: event.agent,
       });
@@ -157,7 +153,7 @@ export const conversationMachine = setup({
       return { ...context, clientIds: newClientIds };
     }),
 
-    // --- SDK_EVENT (broadcast + retry error handling + usage enrichment) ---
+    // --- SDK_EVENT (broadcast + retry handling + usage enrichment) ---
     effectBroadcastSdkEvent: ({ context, event }) => {
       if (event.type !== 'SDK_EVENT') return;
       const sdkEvent = event.event;
@@ -179,27 +175,13 @@ export const conversationMachine = setup({
       let enrichedEvent = sdkEvent;
       if (sdkEvent.type === 'agent_end') {
         try {
-          const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, totalCost, usingSubscription, contextPercent, contextWindow } = extractUsageFromSession(context.session);
-
-          enrichedEvent = {
-            ...sdkEvent,
-            usage: {
-              inputTokens,
-              outputTokens,
-              cacheReadTokens,
-              cacheWriteTokens,
-              totalCost,
-              usingSubscription,
-              contextPercent,
-              contextWindow,
-            },
-          };
+          const usage = extractUsageFromSession(context.session);
+          enrichedEvent = { ...sdkEvent, usage };
         } catch {
           // Stats may not be available — forward without usage
         }
       }
 
-      // Broadcast all SDK events to clients
       context.broadcastFn(context.clientIds, {
         type: 'SDK_EVENT',
         conversationId: context.id,
@@ -222,16 +204,21 @@ export const conversationMachine = setup({
     // --- SET_THINKING_LEVEL ---
     assignThinkingLevel: assign(({ context, event }) => {
       if (event.type !== 'SET_THINKING_LEVEL') return context;
-      return { ...context, thinkingLevel: event.thinkingLevel };
+      const availableLevels = context.session.getAvailableThinkingLevels();
+      return { ...context, thinkingLevel: event.thinkingLevel, availableThinkingLevels: availableLevels };
     }),
 
     effectSetThinkingLevel: ({ context, event }) => {
       if (event.type !== 'SET_THINKING_LEVEL') return;
       context.session.setThinkingLevel(event.thinkingLevel);
+      // Read back — session may have clamped
+      const actualLevel = context.session.thinkingLevel;
+      const availableLevels = context.session.getAvailableThinkingLevels();
       context.broadcastFn(context.clientIds, {
         type: 'THINKING_LEVEL_CHANGED',
         conversationId: context.id,
-        thinkingLevel: event.thinkingLevel,
+        thinkingLevel: actualLevel,
+        availableThinkingLevels: availableLevels,
       });
     },
   },
@@ -247,6 +234,7 @@ export const conversationMachine = setup({
     clientIds: input.clientIds,
     createdAt: input.createdAt,
     thinkingLevel: input.initialThinkingLevel ?? 'off',
+    availableThinkingLevels: input.initialAvailableThinkingLevels ?? ['off'],
     usage: input.initialUsage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
     broadcastFn: input.broadcastFn,
   }),
@@ -278,7 +266,6 @@ export const conversationMachine = setup({
     error: {
       on: {
         SEND_MESSAGE: {
-          // Retry: go back to active (sdkSubscription re-invokes on entry)
           target: 'active',
           actions: 'effectSendMessage',
         },
