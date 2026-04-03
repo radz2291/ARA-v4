@@ -12,7 +12,7 @@ import { setup, assign, fromPromise, sendTo } from 'xstate';
 import type { ActorRefFrom } from 'xstate';
 import type { WebSocket } from 'ws';
 import type { AgentSession } from '@mariozechner/pi-coding-agent';
-import type { ConversationSummary } from '$lib/shared/types';
+import type { ConversationSummary, ThinkingLevel } from '$lib/shared/types';
 import type { AgentMessage } from '@mariozechner/pi-agent-core';
 import type { DisplayMessage } from '$lib/shared/types/conversation';
 import {
@@ -29,6 +29,7 @@ import {
   notifySpawnedClient,
   sendToClient,
   sendErrorAndClearPending,
+  extractUsageFromSession,
   type Client,
   type SessionRouterContext,
 } from '$lib/server/conversationFactory';
@@ -51,6 +52,7 @@ export type SessionRouterEvent =
   | { type: 'ABORT'; conversationId: string }
   | { type: 'SWITCH_CONVERSATION'; conversationId: string; clientId: string }
   | { type: 'SET_AGENT'; conversationId: string; agent: string | null }
+  | { type: 'SET_THINKING_LEVEL'; conversationId: string; thinkingLevel: ThinkingLevel }
   | { type: 'RESUME_SESSION'; clientId: string; sessionPath: string }
   | { type: 'BRANCH_SESSION'; clientId: string; conversationId: string };
 
@@ -67,6 +69,8 @@ function getConversationSummaries(context: SessionRouterContext): ConversationSu
       title: snap.context.title,
       createdAt: snap.context.createdAt.toISOString(),
       agent: snap.context.agent || undefined,
+      thinkingLevel: snap.context.thinkingLevel,
+      usage: snap.context.usage,
     });
   }
   return summaries;
@@ -263,6 +267,7 @@ export const sessionRouterMachine = setup({
       const title = deriveTitle(historyMessages);
       const clientId = context.pending?.clientId!;
       const displayMessages = sdkMessagesToDisplayMessages(historyMessages);
+      const initialUsage = extractUsageFromSession(session);
 
       const childRef = spawn(conversationMachine, {
         id: `conv-${id}`,
@@ -275,6 +280,8 @@ export const sessionRouterMachine = setup({
           clientIds: new Set([clientId]),
           createdAt: new Date(),
           displayMessages,
+          initialUsage,
+          initialThinkingLevel: session.thinkingLevel,
           broadcastFn: createBroadcastFn(self),
         },
       });
@@ -424,7 +431,8 @@ export const sessionRouterMachine = setup({
         event.type === 'SEND_MESSAGE' ||
         event.type === 'ABORT' ||
         event.type === 'SWITCH_CONVERSATION' ||
-        event.type === 'SET_AGENT'
+        event.type === 'SET_AGENT' ||
+        event.type === 'SET_THINKING_LEVEL'
       ) {
         return context.conversationActors.has(event.conversationId);
       }
@@ -486,6 +494,10 @@ export const sessionRouterMachine = setup({
           actions: ['assignSwitch'],
         },
         SET_AGENT: {
+          guard: 'conversationExists',
+          actions: ['forwardToConversation'],
+        },
+        SET_THINKING_LEVEL: {
           guard: 'conversationExists',
           actions: ['forwardToConversation'],
         },

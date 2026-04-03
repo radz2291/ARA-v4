@@ -11,6 +11,7 @@
 
 import type { SdkEvent, KnownSdkEvent } from '$lib/shared/types/sdk';
 import { isKnownSdkEvent } from '$lib/shared/types/sdk';
+import type { ThinkingLevel } from '$lib/shared/types/events';
 import type { Conversation, AssistantMessage } from '$lib/shared/types/conversation';
 import { createAssistantMessage, isAssistantMessage } from '$lib/shared/types/conversation';
 
@@ -150,6 +151,27 @@ function applyKnownSdkEventToConv(
             (firstUserMsg.content.length > 50 ? '...' : '');
         }
       }
+
+      // Set usage from server-enriched agent_end (server sends cumulative values)
+      if (sdkEvent.usage) {
+        return {
+          ...conv,
+          messages: newMessages,
+          isStreaming: newIsStreaming,
+          title: newTitle,
+          usage: {
+            inputTokens: sdkEvent.usage.inputTokens,
+            outputTokens: sdkEvent.usage.outputTokens,
+            cacheReadTokens: sdkEvent.usage.cacheReadTokens,
+            cacheWriteTokens: sdkEvent.usage.cacheWriteTokens,
+            totalCost: sdkEvent.usage.totalCost,
+            usingSubscription: sdkEvent.usage.usingSubscription,
+            contextPercent: sdkEvent.usage.contextPercent,
+            contextWindow: sdkEvent.usage.contextWindow,
+          },
+          updatedAt: new Date(),
+        };
+      }
       break;
     }
 
@@ -167,3 +189,36 @@ function applyKnownSdkEventToConv(
     updatedAt: new Date(),
   };
 }
+
+// ============================================================
+// HELPERS
+// ============================================================
+
+/** Apply a thinking level change to a Conversation. */
+export function applyThinkingLevelChange(
+  conv: Conversation,
+  thinkingLevel: ThinkingLevel,
+): Conversation {
+  return { ...conv, thinkingLevel };
+}
+
+/** Default usage object for new conversations. */
+export const defaultUsage: {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalCost: number;
+  usingSubscription: boolean;
+  contextPercent: number | null;
+  contextWindow: number;
+} = Object.freeze({
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  totalCost: 0,
+  usingSubscription: false,
+  contextPercent: null,
+  contextWindow: 0,
+});

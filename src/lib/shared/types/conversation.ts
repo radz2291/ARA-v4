@@ -4,7 +4,7 @@
  * Types for managing conversation state on the client.
  */
 
-import type { ImageContent } from './events';
+import type { ImageContent, ThinkingLevel } from './events';
 
 // ============================================================
 // TOOL CALL DISPLAY
@@ -55,6 +55,17 @@ export interface Conversation {
   isStreaming: boolean;
   createdAt: Date;
   updatedAt: Date;
+  thinkingLevel: ThinkingLevel;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalCost: number;
+    usingSubscription: boolean;
+    contextPercent: number | null;
+    contextWindow: number;
+  };
 }
 
 // ============================================================

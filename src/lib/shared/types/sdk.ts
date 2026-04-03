@@ -34,7 +34,16 @@ export type KnownSdkEvent =
   | { type: 'message_update'; assistantMessageEvent: AssistantMessageEvent }
   | { type: 'tool_execution_start'; toolCallId: string; toolName: string; args: Record<string, unknown> }
   | { type: 'tool_execution_end'; toolCallId: string; isError: boolean; result: unknown }
-  | { type: 'agent_end' }
+  | { type: 'agent_end'; usage?: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+      totalCost: number;
+      usingSubscription: boolean;
+      contextPercent: number | null;
+      contextWindow: number;
+    } }
   | { type: 'auto_retry_start'; errorMessage?: string }
   | { type: 'auto_retry_end'; success?: boolean; finalError?: string };
 

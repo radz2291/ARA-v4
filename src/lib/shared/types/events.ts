@@ -21,6 +21,21 @@ export interface ImageContent {
 }
 
 // ============================================================
+// USAGE DATA
+// ============================================================
+
+export interface UsageData {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalCost: number;
+  usingSubscription: boolean;
+  contextPercent: number | null;
+  contextWindow: number;
+}
+
+// ============================================================
 // CLIENT → SERVER MESSAGES
 // ============================================================
 
@@ -76,6 +91,12 @@ export interface BranchSessionMessage {
   conversationId: string;
 }
 
+export interface SetThinkingLevelMessage {
+  type: 'SET_THINKING_LEVEL';
+  conversationId: string;
+  thinkingLevel: ThinkingLevel;
+}
+
 export type ClientMessage =
   | CreateConversationMessage
   | SendMessageMessage
@@ -86,7 +107,8 @@ export type ClientMessage =
   | ListAgentsMessage
   | LoadHistoryMessage
   | ResumeSessionMessage
-  | BranchSessionMessage;
+  | BranchSessionMessage
+  | SetThinkingLevelMessage;
 
 // ============================================================
 // SERVER → CLIENT MESSAGES
@@ -97,6 +119,8 @@ export interface ConversationSummary {
   title: string;
   createdAt: string;
   agent?: string;
+  thinkingLevel?: ThinkingLevel;
+  usage?: UsageData;
 }
 
 export interface ConversationCreatedMessage {
@@ -142,6 +166,12 @@ export interface ConversationUpdatedMessage {
   agent: string | null;
 }
 
+export interface ThinkingLevelChangedMessage {
+  type: 'THINKING_LEVEL_CHANGED';
+  conversationId: string;
+  thinkingLevel: ThinkingLevel;
+}
+
 export interface ErrorMessage {
   type: 'ERROR';
   message: string;
@@ -158,6 +188,7 @@ export type ServerMessage =
   | SdkEventMessage
   | HistoryLoadedMessage
   | SessionResumedMessage
+  | ThinkingLevelChangedMessage
   | ErrorMessage;
 
 // ============================================================

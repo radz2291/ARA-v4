@@ -4,13 +4,19 @@
     activeConversationId,
     connected,
     isStreaming,
+    activeThinkingLevel,
+    activeUsage,
     createConversation,
     abort,
+    setThinkingLevel,
     branchSession,
   } from '$lib/client/stores/chatStore';
+  import type { ThinkingLevel } from '$lib/shared/types';
   import MessageList from '$lib/client/components/Chat/MessageList.svelte';
   import ChatInput from '$lib/client/components/Chat/ChatInput.svelte';
   
+  const thinkingLevels: ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
   function handleNewChat() {
     createConversation();
   }
@@ -24,6 +30,41 @@
       branchSession($activeConversationId);
     }
   }
+
+  function cycleThinkingLevel() {
+    if (!$activeConversationId) return;
+    const current = $activeThinkingLevel;
+    const idx = thinkingLevels.indexOf(current);
+    const next = thinkingLevels[(idx + 1) % thinkingLevels.length];
+    setThinkingLevel($activeConversationId, next);
+  }
+
+  function formatTokens(count: number): string {
+    if (count >= 1_000_000) return (count / 1_000_000).toFixed(1) + 'M';
+    if (count >= 10_000) return Math.round(count / 1_000) + 'k';
+    if (count >= 1_000) return (count / 1_000).toFixed(1) + 'k';
+    return String(count);
+  }
+
+  function formatUsage(usage: typeof $activeUsage): string {
+    const parts: string[] = [];
+    if (usage.inputTokens) parts.push(`↑${formatTokens(usage.inputTokens)}`);
+    if (usage.outputTokens) parts.push(`↓${formatTokens(usage.outputTokens)}`);
+    if (usage.cacheReadTokens) parts.push(`R${formatTokens(usage.cacheReadTokens)}`);
+    if (usage.cacheWriteTokens) parts.push(`W${formatTokens(usage.cacheWriteTokens)}`);
+    if (!usage.usingSubscription && usage.totalCost) {
+      parts.push(`$${usage.totalCost.toFixed(3)}`);
+    }
+    if (usage.contextWindow > 0 && usage.contextPercent !== null) {
+      parts.push(`${usage.contextPercent.toFixed(1)}%/${formatTokens(usage.contextWindow)}`);
+    }
+    return parts.length > 0 ? parts.join(' ') : '0';
+  }
+
+  function thinkingLabel(level: ThinkingLevel): string {
+    if (level === 'off') return '';
+    return `🧠 ${level}`;
+  }
 </script>
 
 <div class="flex flex-col h-full">
@@ -31,6 +72,25 @@
     <!-- Conversation Toolbar -->
     <div class="flex items-center justify-between px-4 py-2 border-b border-gray-700/50 bg-gray-900/30 shrink-0">
       <div class="flex items-center gap-2">
+        <!-- Thinking Level -->
+        {#if $activeThinkingLevel !== 'off'}
+          <button
+            onclick={cycleThinkingLevel}
+            class="text-xs px-2 py-1 rounded-full bg-purple-600/20 text-purple-400 border border-purple-600/30 hover:bg-purple-600/30 transition-colors cursor-pointer"
+            title="Thinking level (click to cycle)"
+          >
+            {thinkingLabel($activeThinkingLevel)}
+          </button>
+        {:else}
+          <button
+            onclick={cycleThinkingLevel}
+            class="text-xs px-2 py-1 rounded-full bg-gray-700/50 text-gray-400 hover:bg-gray-700/70 hover:text-gray-300 transition-colors cursor-pointer"
+            title="Thinking level (click to cycle)"
+          >
+            🧠 off
+          </button>
+        {/if}
+        <!-- Agent -->
         {#if $activeConversation.agent}
           <span class="text-xs px-2 py-1 rounded-full bg-ara-600/20 text-ara-400 border border-ara-600/30">{$activeConversation.agent}</span>
         {:else}
@@ -38,6 +98,22 @@
         {/if}
       </div>
       <div class="flex items-center gap-1">
+        <!-- Usage Badge -->
+        <span class="text-xs px-2 py-1 text-gray-500 tabular-nums">
+          {formatUsage($activeUsage)}
+        </span>
+        <!-- Stop Button (only when streaming) -->
+        {#if $isStreaming}
+          <button
+            onclick={handleAbort}
+            class="p-2 rounded-lg hover:bg-red-900/50 text-red-400 hover:text-red-300 transition-colors"
+            title="Stop streaming"
+          >
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+              <rect x="6" y="6" width="12" height="12" rx="1" />
+            </svg>
+          </button>
+        {/if}
         <!-- Branch Button -->
         {#if $activeConversation.messages.length > 0}
           <button

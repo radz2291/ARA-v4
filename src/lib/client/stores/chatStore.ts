@@ -16,7 +16,8 @@ import { writable, derived, type Readable } from 'svelte/store';
 import { createActor, type SnapshotFrom } from 'xstate';
 import { chatRouterMachine } from '$lib/client/machines/chatRouterMachine';
 import type { Conversation } from '$lib/shared/types/conversation';
-import type { AgentInfo, SessionInfo, ImageContent } from '$lib/shared/types';
+import type { AgentInfo, SessionInfo, ImageContent, ThinkingLevel } from '$lib/shared/types';
+import { defaultUsage } from '$lib/shared/conversationReducer';
 
 // ============================================================
 // FACTORY — all mutable state lives inside this closure
@@ -104,6 +105,8 @@ function createChatStore() {
         isStreaming: snap.context.isStreaming,
         createdAt: snap.context.createdAt,
         updatedAt: snap.context.updatedAt,
+        thinkingLevel: snap.context.thinkingLevel,
+        usage: snap.context.usage,
       });
     }
     return convs.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
@@ -130,6 +133,8 @@ function createChatStore() {
         isStreaming: snap.context.isStreaming,
         createdAt: snap.context.createdAt,
         updatedAt: snap.context.updatedAt,
+        thinkingLevel: snap.context.thinkingLevel,
+        usage: snap.context.usage,
       };
     },
   );
@@ -138,6 +143,37 @@ function createChatStore() {
   const sessions = derived({ subscribe }, ($s) => $s.snapshot.context.sessions);
   const inputText = derived({ subscribe }, ($s) => $s.snapshot.context.inputText);
   const error = derived({ subscribe }, ($s) => $s.snapshot.context.error);
+
+  const activeThinkingLevel = derived(
+    { subscribe },
+    ($s): ThinkingLevel => {
+      const id = $s.snapshot.context.activeConversationId;
+      if (!id) return 'off';
+      const ref = $s.snapshot.context.conversationActors.get(id);
+      if (!ref) return 'off';
+      return ref.getSnapshot().context.thinkingLevel;
+    },
+  );
+
+  const activeUsage = derived(
+    { subscribe },
+    ($s): {
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+      totalCost: number;
+      usingSubscription: boolean;
+      contextPercent: number | null;
+      contextWindow: number;
+    } => {
+      const id = $s.snapshot.context.activeConversationId;
+      if (!id) return defaultUsage;
+      const ref = $s.snapshot.context.conversationActors.get(id);
+      if (!ref) return defaultUsage;
+      return ref.getSnapshot().context.usage;
+    },
+  );
 
   // ============================================================
   // SEND HELPERS
@@ -191,6 +227,10 @@ function createChatStore() {
     actor.send({ type: 'SET_AGENT', conversationId, agent });
   }
 
+  function setThinkingLevel(conversationId: string, thinkingLevel: ThinkingLevel) {
+    actor.send({ type: 'SET_THINKING_LEVEL', conversationId, thinkingLevel });
+  }
+
   function listAgents() {
     actor.send({ type: 'LIST_AGENTS' });
   }
@@ -229,6 +269,8 @@ function createChatStore() {
     sessions,
     inputText,
     error,
+    activeThinkingLevel,
+    activeUsage,
     chatSnapshot: { subscribe } as Readable<StoreState>,
 
     // Lifecycle
@@ -244,6 +286,7 @@ function createChatStore() {
     switchConversation,
     disposeConversation,
     setAgent,
+    setThinkingLevel,
     listAgents,
     loadHistory,
     resumeSession,
@@ -270,6 +313,8 @@ export const agents = store.agents;
 export const sessions = store.sessions;
 export const inputText = store.inputText;
 export const error = store.error;
+export const activeThinkingLevel = store.activeThinkingLevel;
+export const activeUsage = store.activeUsage;
 export const chatSnapshot = store.chatSnapshot;
 
 export const start = store.start;
@@ -282,6 +327,7 @@ export const abort = store.abort;
 export const switchConversation = store.switchConversation;
 export const disposeConversation = store.disposeConversation;
 export const setAgent = store.setAgent;
+export const setThinkingLevel = store.setThinkingLevel;
 export const listAgents = store.listAgents;
 export const loadHistory = store.loadHistory;
 export const resumeSession = store.resumeSession;

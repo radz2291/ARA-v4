@@ -11,8 +11,9 @@
 
 import { setup, assign, fromCallback, stopChild } from 'xstate';
 import type { AgentSession } from '@mariozechner/pi-coding-agent';
-import type { ServerMessage, SdkEvent } from '$lib/shared/types';
+import type { ServerMessage, SdkEvent, ThinkingLevel } from '$lib/shared/types';
 import type { DisplayMessage } from '$lib/shared/types/conversation';
+import { extractUsageFromSession } from '$lib/server/conversationFactory';
 
 // ============================================================
 // TYPES
@@ -26,6 +27,17 @@ export interface ConversationContext {
   title: string;
   clientIds: Set<string>;
   createdAt: Date;
+  thinkingLevel: ThinkingLevel;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalCost: number;
+    usingSubscription: boolean;
+    contextPercent: number | null;
+    contextWindow: number;
+  };
   broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
 }
 
@@ -33,6 +45,7 @@ export type ConversationEvent =
   | { type: 'SEND_MESSAGE'; text: string; images?: import('$lib/shared/types').ImageContent[] }
   | { type: 'ABORT' }
   | { type: 'SET_AGENT'; agent: string | null }
+  | { type: 'SET_THINKING_LEVEL'; thinkingLevel: ThinkingLevel }
   | { type: 'ADD_CLIENT'; clientId: string }
   | { type: 'REMOVE_CLIENT'; clientId: string }
   | { type: 'DISPOSE' }
@@ -48,6 +61,8 @@ export interface ConversationSpawnInput {
   clientIds: Set<string>;
   createdAt: Date;
   displayMessages?: DisplayMessage[];
+  initialUsage?: ConversationContext['usage'];
+  initialThinkingLevel?: ThinkingLevel;
   broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
 }
 
@@ -142,7 +157,7 @@ export const conversationMachine = setup({
       return { ...context, clientIds: newClientIds };
     }),
 
-    // --- SDK_EVENT (broadcast + retry error handling) ---
+    // --- SDK_EVENT (broadcast + retry error handling + usage enrichment) ---
     effectBroadcastSdkEvent: ({ context, event }) => {
       if (event.type !== 'SDK_EVENT') return;
       const sdkEvent = event.event;
@@ -160,11 +175,35 @@ export const conversationMachine = setup({
         }
       }
 
+      // Enrich agent_end with cumulative usage from session stats
+      let enrichedEvent = sdkEvent;
+      if (sdkEvent.type === 'agent_end') {
+        try {
+          const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, totalCost, usingSubscription, contextPercent, contextWindow } = extractUsageFromSession(context.session);
+
+          enrichedEvent = {
+            ...sdkEvent,
+            usage: {
+              inputTokens,
+              outputTokens,
+              cacheReadTokens,
+              cacheWriteTokens,
+              totalCost,
+              usingSubscription,
+              contextPercent,
+              contextWindow,
+            },
+          };
+        } catch {
+          // Stats may not be available — forward without usage
+        }
+      }
+
       // Broadcast all SDK events to clients
       context.broadcastFn(context.clientIds, {
         type: 'SDK_EVENT',
         conversationId: context.id,
-        event: sdkEvent,
+        event: enrichedEvent,
       });
     },
 
@@ -179,6 +218,22 @@ export const conversationMachine = setup({
         code: 'SUBSCRIPTION_ERROR',
       });
     },
+
+    // --- SET_THINKING_LEVEL ---
+    assignThinkingLevel: assign(({ context, event }) => {
+      if (event.type !== 'SET_THINKING_LEVEL') return context;
+      return { ...context, thinkingLevel: event.thinkingLevel };
+    }),
+
+    effectSetThinkingLevel: ({ context, event }) => {
+      if (event.type !== 'SET_THINKING_LEVEL') return;
+      context.session.setThinkingLevel(event.thinkingLevel);
+      context.broadcastFn(context.clientIds, {
+        type: 'THINKING_LEVEL_CHANGED',
+        conversationId: context.id,
+        thinkingLevel: event.thinkingLevel,
+      });
+    },
   },
 }).createMachine({
   id: 'conversation',
@@ -191,6 +246,8 @@ export const conversationMachine = setup({
     title: input.title,
     clientIds: input.clientIds,
     createdAt: input.createdAt,
+    thinkingLevel: input.initialThinkingLevel ?? 'off',
+    usage: input.initialUsage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
     broadcastFn: input.broadcastFn,
   }),
   states: {
@@ -204,6 +261,7 @@ export const conversationMachine = setup({
         SEND_MESSAGE: { actions: 'effectSendMessage' },
         ABORT: { actions: 'effectAbort' },
         SET_AGENT: { actions: ['assignSetAgent', 'effectSetAgent'] },
+        SET_THINKING_LEVEL: { actions: ['assignThinkingLevel', 'effectSetThinkingLevel'] },
         ADD_CLIENT: { actions: 'assignAddClient' },
         REMOVE_CLIENT: { actions: 'assignRemoveClient' },
         DISPOSE: {
@@ -228,6 +286,7 @@ export const conversationMachine = setup({
           target: 'disposed',
         },
         SET_AGENT: { actions: ['assignSetAgent', 'effectSetAgent'] },
+        SET_THINKING_LEVEL: { actions: ['assignThinkingLevel', 'effectSetThinkingLevel'] },
         ADD_CLIENT: { actions: 'assignAddClient' },
         REMOVE_CLIENT: { actions: 'assignRemoveClient' },
       },

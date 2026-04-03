@@ -14,8 +14,8 @@ import { setup, assign } from 'xstate';
 import type { DisplayMessage, AssistantMessage } from '$lib/shared/types/conversation';
 import { createUserMessage, isAssistantMessage } from '$lib/shared/types/conversation';
 import type { SdkEvent } from '$lib/shared/types/sdk';
-import type { ImageContent } from '$lib/shared/types';
-import { applySdkEventToConversation } from '$lib/shared/conversationReducer';
+import type { ImageContent, ThinkingLevel } from '$lib/shared/types';
+import { applySdkEventToConversation, defaultUsage } from '$lib/shared/conversationReducer';
 
 // ============================================================
 // TYPES
@@ -29,6 +29,17 @@ export interface ClientConversationContext {
   isStreaming: boolean;
   createdAt: Date;
   updatedAt: Date;
+  thinkingLevel: ThinkingLevel;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalCost: number;
+    usingSubscription: boolean;
+    contextPercent: number | null;
+    contextWindow: number;
+  };
 }
 
 export type ClientConversationEvent =
@@ -36,7 +47,8 @@ export type ClientConversationEvent =
   | { type: 'ADD_USER_MESSAGE'; text: string; images?: ImageContent[] }
   | { type: 'ABORT' }
   | { type: 'SET_TITLE'; title: string }
-  | { type: 'SET_AGENT'; agent: string | null };
+  | { type: 'SET_AGENT'; agent: string | null }
+  | { type: 'SET_THINKING_LEVEL'; thinkingLevel: ThinkingLevel };
 
 export interface ClientConversationInput {
   id: string;
@@ -46,6 +58,17 @@ export interface ClientConversationInput {
   isStreaming: boolean;
   createdAt: Date;
   updatedAt: Date;
+  thinkingLevel: ThinkingLevel;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalCost: number;
+    usingSubscription: boolean;
+    contextPercent: number | null;
+    contextWindow: number;
+  };
 }
 
 // ============================================================
@@ -67,6 +90,7 @@ export const clientConversationMachine = setup({
         messages: updated.messages,
         isStreaming: updated.isStreaming,
         title: updated.title,
+        usage: updated.usage,
         updatedAt: updated.updatedAt,
       };
     }),
@@ -108,6 +132,12 @@ export const clientConversationMachine = setup({
       if (event.type !== 'SET_AGENT') return {};
       return { agent: event.agent };
     }),
+
+    // Update thinking level (from THINKING_LEVEL_CHANGED forwarded by router)
+    setThinkingLevel: assign(({ context, event }) => {
+      if (event.type !== 'SET_THINKING_LEVEL') return {};
+      return { thinkingLevel: event.thinkingLevel };
+    }),
   },
   guards: {
     isAgentEnd: ({ event }) => {
@@ -130,11 +160,14 @@ export const clientConversationMachine = setup({
     isStreaming: input.isStreaming,
     createdAt: input.createdAt,
     updatedAt: input.updatedAt,
+    thinkingLevel: input.thinkingLevel ?? 'off',
+    usage: input.usage ?? defaultUsage,
   }),
   // Root-level handlers — available in ALL states
   on: {
     SET_TITLE: { actions: 'setTitle' },
     SET_AGENT: { actions: 'setAgent' },
+    SET_THINKING_LEVEL: { actions: 'setThinkingLevel' },
   },
   states: {
     idle: {

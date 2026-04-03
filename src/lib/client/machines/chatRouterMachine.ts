@@ -22,6 +22,7 @@ import type {
   ConversationSummary,
   AgentInfo,
   SessionInfo,
+  ThinkingLevel,
 } from '$lib/shared/types';
 import type { SdkEvent } from '$lib/shared/types/sdk';
 import type { DisplayMessage } from '$lib/shared/types/conversation';
@@ -54,6 +55,7 @@ type ClientActionEvent =
   | { type: 'SWITCH_CONVERSATION'; conversationId: string }
   | { type: 'DISPOSE_CONVERSATION'; conversationId: string }
   | { type: 'SET_AGENT'; conversationId: string; agent: string | null }
+  | { type: 'SET_THINKING_LEVEL'; conversationId: string; thinkingLevel: ThinkingLevel }
   | { type: 'LIST_AGENTS' }
   | { type: 'LOAD_HISTORY' }
   | { type: 'RESUME_SESSION'; sessionPath: string }
@@ -79,6 +81,7 @@ type ServerEvent =
   | { type: 'AGENTS_LIST'; agents: AgentInfo[] }
   | { type: 'HISTORY_LOADED'; sessions: SessionInfo[] }
   | { type: 'SESSION_RESUMED'; conversation: ConversationSummary; messages: DisplayMessage[] }
+  | { type: 'THINKING_LEVEL_CHANGED'; conversationId: string; thinkingLevel: ThinkingLevel }
   | { type: 'ERROR'; message: string; conversationId?: string; code?: string };
 
 export type ChatRouterEvent = ClientActionEvent | TransportEvent | ServerEvent | TransportSendEvent;
@@ -97,6 +100,7 @@ function unpackServerMessage(msg: ServerMessage): ServerEvent {
     case 'AGENTS_LIST':
     case 'HISTORY_LOADED':
     case 'SESSION_RESUMED':
+    case 'THINKING_LEVEL_CHANGED':
     case 'ERROR':
       return { ...msg } as ServerEvent;
     default:
@@ -194,6 +198,8 @@ export const chatRouterMachine = setup({
           isStreaming: false,
           createdAt: new Date(summary.createdAt),
           updatedAt: new Date(),
+          thinkingLevel: summary.thinkingLevel ?? 'off',
+          usage: summary.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
         },
       });
       const newActors = new Map(context.conversationActors);
@@ -219,6 +225,8 @@ export const chatRouterMachine = setup({
           isStreaming: false,
           createdAt: new Date(summary.createdAt),
           updatedAt: new Date(),
+          thinkingLevel: summary.thinkingLevel ?? 'off',
+          usage: summary.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
         },
       });
       const newActors = new Map(context.conversationActors);
@@ -252,6 +260,8 @@ export const chatRouterMachine = setup({
               isStreaming: false,
               createdAt: new Date(summary.createdAt),
               updatedAt: new Date(),
+              thinkingLevel: summary.thinkingLevel ?? 'off',
+              usage: summary.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
             },
           });
           newActors.set(summary.id, childRef);
@@ -319,6 +329,18 @@ export const chatRouterMachine = setup({
       },
     ),
 
+    /** Forward THINKING_LEVEL_CHANGED → SET_THINKING_LEVEL to child */
+    forwardThinkingLevelUpdate: sendTo(
+      ({ context, event }) => {
+        if (event.type !== 'THINKING_LEVEL_CHANGED') return undefined as any;
+        return context.conversationActors.get(event.conversationId)!;
+      },
+      ({ event }) => {
+        if (event.type !== 'THINKING_LEVEL_CHANGED') return {} as any;
+        return { type: 'SET_THINKING_LEVEL', thinkingLevel: event.thinkingLevel };
+      },
+    ),
+
     // ===========================================================
     // TRANSPORT FORWARDING
     // ===========================================================
@@ -340,14 +362,19 @@ export const chatRouterMachine = setup({
       if (
         event.type === 'SWITCH_CONVERSATION' ||
         event.type === 'DISPOSE_CONVERSATION' ||
-        event.type === 'SET_AGENT'
+        event.type === 'SET_AGENT' ||
+        event.type === 'SET_THINKING_LEVEL'
       ) {
         return context.conversationActors.has(event.conversationId);
       }
       return false;
     },
     targetConversationExists: ({ context, event }) => {
-      if (event.type === 'SDK_EVENT' || event.type === 'CONVERSATION_UPDATED') {
+      if (
+        event.type === 'SDK_EVENT' ||
+        event.type === 'CONVERSATION_UPDATED' ||
+        event.type === 'THINKING_LEVEL_CHANGED'
+      ) {
         return context.conversationActors.has(event.conversationId);
       }
       return false;
@@ -467,6 +494,10 @@ export const chatRouterMachine = setup({
           guard: 'targetConversationExists',
           actions: ['forwardAgentUpdate'],
         },
+        THINKING_LEVEL_CHANGED: {
+          guard: 'targetConversationExists',
+          actions: ['forwardThinkingLevelUpdate'],
+        },
 
         // --- Active conversation ---
         SWITCH_CONVERSATION: {
@@ -481,6 +512,10 @@ export const chatRouterMachine = setup({
           actions: ['forwardToTransport'],
         },
         SET_AGENT: {
+          guard: 'hasConversation',
+          actions: ['forwardToTransport'],
+        },
+        SET_THINKING_LEVEL: {
           guard: 'hasConversation',
           actions: ['forwardToTransport'],
         },

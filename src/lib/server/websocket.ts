@@ -143,6 +143,14 @@ function routeMessage(
       });
       break;
 
+    case 'SET_THINKING_LEVEL':
+      sessionRouter.send({
+        type: 'SET_THINKING_LEVEL',
+        conversationId: msg.conversationId,
+        thinkingLevel: msg.thinkingLevel,
+      });
+      break;
+
     case 'LIST_AGENTS':
       handleListAgents(clientId, sessionRouter);
       break;

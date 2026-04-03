@@ -10,9 +10,10 @@
 
 import type { WebSocket } from 'ws';
 import type { ActorRefFrom } from 'xstate';
+import type { AgentSession } from '@mariozechner/pi-coding-agent';
 import type { ServerMessage } from '$lib/shared/types';
 import type { DisplayMessage } from '$lib/shared/types/conversation';
-import type { conversationMachine } from './machines/conversationMachine';
+import type { conversationMachine, ConversationContext } from './machines/conversationMachine';
 
 // ============================================================
 // DOMAIN TYPES
@@ -83,6 +84,54 @@ export function findClientForConversation(
 }
 
 // ============================================================
+// USAGE HELPERS
+// ============================================================
+
+/**
+ * Extract usage data from an AgentSession.
+ * Computes cumulative tokens, cost, context usage, and subscription status.
+ */
+export function extractUsageFromSession(session: AgentSession): ConversationContext['usage'] {
+  try {
+    const stats = session.getSessionStats();
+    const model = session.model;
+    const usingSubscription = model ? session.modelRegistry.isUsingOAuth(model) : false;
+
+    // Sum per-message cost for accuracy
+    let totalCost = stats.cost;
+    for (const msg of session.messages) {
+      if (msg.role === 'assistant' && 'usage' in msg) {
+        const msgUsage = (msg as { usage?: { cost?: { total?: number } } }).usage;
+        const msgCost = msgUsage?.cost?.total;
+        if (typeof msgCost === 'number') totalCost += msgCost;
+      }
+    }
+
+    return {
+      inputTokens: stats.tokens.input,
+      outputTokens: stats.tokens.output,
+      cacheReadTokens: stats.tokens.cacheRead,
+      cacheWriteTokens: stats.tokens.cacheWrite,
+      totalCost,
+      usingSubscription,
+      contextPercent: stats.contextUsage?.percent ?? null,
+      contextWindow: stats.contextUsage?.contextWindow ?? 0,
+    };
+  } catch {
+    return {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalCost: 0,
+      usingSubscription: false,
+      contextPercent: null,
+      contextWindow: 0,
+    };
+  }
+}
+
+// ============================================================
 // SPAWN HELPERS
 // ============================================================
 
@@ -139,6 +188,8 @@ export function buildConversationCreatedMessage(
       title: snap.context.title,
       createdAt: snap.context.createdAt.toISOString(),
       agent: snap.context.agent || undefined,
+      thinkingLevel: snap.context.thinkingLevel,
+      usage: snap.context.usage,
     },
   };
 }
@@ -158,6 +209,8 @@ export function buildSessionResumedMessage(
       title: snap.context.title,
       createdAt: snap.context.createdAt.toISOString(),
       agent: snap.context.agent || undefined,
+      thinkingLevel: snap.context.thinkingLevel,
+      usage: snap.context.usage,
     },
     messages: displayMessages,
   };
