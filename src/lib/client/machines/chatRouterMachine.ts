@@ -337,7 +337,11 @@ export const chatRouterMachine = setup({
     hasActiveConversation: ({ context }) => context.activeConversationId !== null,
     canRetry: ({ context }) => context.reconnectAttempts < context.maxReconnectAttempts,
     hasConversation: ({ context, event }) => {
-      if (event.type === 'SWITCH_CONVERSATION' || event.type === 'DISPOSE_CONVERSATION') {
+      if (
+        event.type === 'SWITCH_CONVERSATION' ||
+        event.type === 'DISPOSE_CONVERSATION' ||
+        event.type === 'SET_AGENT'
+      ) {
         return context.conversationActors.has(event.conversationId);
       }
       return false;
