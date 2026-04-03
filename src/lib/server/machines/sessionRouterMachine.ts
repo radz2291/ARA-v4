@@ -231,6 +231,14 @@ export const sessionRouterMachine = setup({
       if (!id) return;
       const ref = context.conversationActors.get(id);
       if (!ref) return;
+
+      // Persist agent to session file on creation (so it survives resume)
+      const snap = ref.getSnapshot();
+      const agent = snap.context.agent;
+      if (agent) {
+        snap.context.session.sessionManager.appendCustomEntry('ara_agent', { agent });
+      }
+
       notifySpawnedClient(
         context.clients,
         context.conversationActors,
@@ -244,10 +252,11 @@ export const sessionRouterMachine = setup({
     // ===========================================================
 
     assignSpawnResume: assign(({ context, event, self, spawn }: any) => {
-      const { session, agentRef, historyMessages } = event.output as {
+      const { session, agentRef, historyMessages, agent } = event.output as {
         session: AgentSession;
         agentRef: { current: string | null };
         historyMessages: AgentMessage[];
+        agent: string | null;
       };
 
       const id = crypto.randomUUID();
@@ -261,7 +270,7 @@ export const sessionRouterMachine = setup({
           id,
           session,
           agentRef,
-          agent: null,
+          agent,
           title,
           clientIds: new Set([clientId]),
           createdAt: new Date(),
@@ -271,7 +280,7 @@ export const sessionRouterMachine = setup({
       });
 
       const patch = patchAfterSpawn(context, id, childRef, clientId);
-      console.log(`[Router] Session resumed: ${id}`);
+      console.log(`[Router] Session resumed: ${id}${agent ? ` (agent: ${agent})` : ''}`);
 
       return { ...context, ...patch, _spawnId: id, _resumeMessages: displayMessages };
     }),

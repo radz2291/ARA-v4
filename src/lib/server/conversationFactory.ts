@@ -157,6 +157,7 @@ export function buildSessionResumedMessage(
       id: snap.context.id,
       title: snap.context.title,
       createdAt: snap.context.createdAt.toISOString(),
+      agent: snap.context.agent || undefined,
     },
     messages: displayMessages,
   };

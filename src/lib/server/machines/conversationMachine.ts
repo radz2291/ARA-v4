@@ -115,6 +115,10 @@ export const conversationMachine = setup({
 
     effectSetAgent: ({ context, event }) => {
       if (event.type !== 'SET_AGENT') return;
+      // Persist agent to session file so it survives resume
+      context.session.sessionManager.appendCustomEntry('ara_agent', {
+        agent: event.agent,
+      });
       context.broadcastFn(context.clientIds, {
         type: 'CONVERSATION_UPDATED',
         conversationId: context.id,
