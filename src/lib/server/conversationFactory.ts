@@ -11,9 +11,9 @@
 import type { WebSocket } from 'ws';
 import type { ActorRefFrom } from 'xstate';
 import type { AgentSession } from '@mariozechner/pi-coding-agent';
-import type { ServerMessage } from '$lib/shared/types';
+import type { ServerMessage, ThinkingLevel } from '$lib/shared/types';
 import type { DisplayMessage } from '$lib/shared/types/conversation';
-import type { conversationMachine, ConversationContext } from './machines/conversationMachine';
+import type { conversationMachine, ConversationContext, ConversationSpawnInput } from './machines/conversationMachine';
 
 // ============================================================
 // DOMAIN TYPES
@@ -233,6 +233,54 @@ export function notifySpawnedClient(
   const client = findClientForConversation(clients, spawnId);
   if (!client) return;
   sendToClient(client, message);
+}
+
+// ============================================================
+// SPAWN INPUT BUILDER
+// ============================================================
+
+/**
+ * Overrides for buildSpawnInput — fields that vary per spawn type.
+ * All SDK-derived fields (model, thinkingLevel, availableThinkingLevels, usage)
+ * are extracted from the session automatically.
+ */
+export interface SpawnOverrides {
+  id: string;
+  agentRef: { current: string | null };
+  agent: string | null;
+  title: string;
+  clientIds: Set<string>;
+  broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
+  displayMessages?: DisplayMessage[];
+}
+
+/**
+ * Build a complete ConversationSpawnInput from an AgentSession + type-specific overrides.
+ *
+ * Extracts SDK-derived fields (model, thinkingLevel, availableThinkingLevels, usage)
+ * from the session so every spawn path gets them consistently without manual plumbing.
+ */
+export function buildSpawnInput(
+  session: AgentSession,
+  overrides: SpawnOverrides,
+): ConversationSpawnInput {
+  return {
+    id: overrides.id,
+    session,
+    agentRef: overrides.agentRef,
+    agent: overrides.agent,
+    title: overrides.title,
+    clientIds: overrides.clientIds,
+    createdAt: new Date(),
+    model: session.model
+      ? { provider: session.model.provider, modelId: session.model.id }
+      : null,
+    thinkingLevel: session.thinkingLevel,
+    availableThinkingLevels: session.getAvailableThinkingLevels(),
+    usage: extractUsageFromSession(session),
+    displayMessages: overrides.displayMessages,
+    broadcastFn: overrides.broadcastFn,
+  };
 }
 
 // ============================================================

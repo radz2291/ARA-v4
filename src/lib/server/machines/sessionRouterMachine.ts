@@ -23,20 +23,19 @@ import {
 import {
   broadcastToClients,
   createBroadcastFn,
+  buildSpawnInput,
   patchAfterSpawn,
   buildConversationCreatedMessage,
   buildSessionResumedMessage,
   notifySpawnedClient,
   sendToClient,
   sendErrorAndClearPending,
-  extractUsageFromSession,
   type Client,
   type SessionRouterContext,
 } from '$lib/server/conversationFactory';
 import { sdkMessagesToDisplayMessages, deriveTitle } from '$lib/shared/displayMapper';
 import {
   conversationMachine,
-  type ConversationSpawnInput,
 } from './conversationMachine';
 
 // ============================================================
@@ -216,18 +215,14 @@ export const sessionRouterMachine = setup({
 
       const childRef = spawn(conversationMachine, {
         id: `conv-${id}`,
-        input: {
+        input: buildSpawnInput(session, {
           id,
-          session,
           agentRef,
           agent,
           title: 'New Chat',
           clientIds: new Set([clientId]),
-          createdAt: new Date(),
-          initialThinkingLevel: session.thinkingLevel,
-          initialAvailableThinkingLevels: session.getAvailableThinkingLevels(),
           broadcastFn: createBroadcastFn(self),
-        },
+        }),
       });
 
       const patch = patchAfterSpawn(context, id, childRef, clientId);
@@ -273,24 +268,18 @@ export const sessionRouterMachine = setup({
       const title = deriveTitle(historyMessages);
       const clientId = context.pending?.clientId!;
       const displayMessages = sdkMessagesToDisplayMessages(historyMessages);
-      const initialUsage = extractUsageFromSession(session);
 
       const childRef = spawn(conversationMachine, {
         id: `conv-${id}`,
-        input: {
+        input: buildSpawnInput(session, {
           id,
-          session,
           agentRef,
           agent,
           title,
           clientIds: new Set([clientId]),
-          createdAt: new Date(),
-          displayMessages,
-          initialUsage,
-          initialThinkingLevel: session.thinkingLevel,
-          initialAvailableThinkingLevels: session.getAvailableThinkingLevels(),
           broadcastFn: createBroadcastFn(self),
-        },
+          displayMessages,
+        }),
       });
 
       const patch = patchAfterSpawn(context, id, childRef, clientId);
@@ -339,17 +328,14 @@ export const sessionRouterMachine = setup({
 
       const childRef = spawn(conversationMachine, {
         id: `conv-${id}`,
-        input: {
+        input: buildSpawnInput(session, {
           id,
-          session,
           agentRef,
           agent,
           title,
           clientIds: new Set([clientId]),
-          createdAt: new Date(),
-          initialAvailableThinkingLevels: session.getAvailableThinkingLevels(),
           broadcastFn: createBroadcastFn(self),
-        },
+        }),
       });
 
       const patch = patchAfterSpawn(context, id, childRef, clientId);

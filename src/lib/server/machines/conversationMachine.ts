@@ -61,10 +61,10 @@ export interface ConversationSpawnInput {
   clientIds: Set<string>;
   createdAt: Date;
   displayMessages?: DisplayMessage[];
-  initialUsage?: ConversationContext['usage'];
-  initialModel?: ConversationContext['model'];
-  initialThinkingLevel?: ThinkingLevel;
-  initialAvailableThinkingLevels?: ThinkingLevel[];
+  usage: ConversationContext['usage'];
+  model: ConversationContext['model'];
+  thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
   broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
 }
 
@@ -282,12 +282,12 @@ export const conversationMachine = setup({
     agentRef: input.agentRef,
     agent: input.agent,
     title: input.title,
-    model: input.initialModel ?? null,
+    model: input.model,
     clientIds: input.clientIds,
     createdAt: input.createdAt,
-    thinkingLevel: input.initialThinkingLevel ?? 'off',
-    availableThinkingLevels: input.initialAvailableThinkingLevels ?? ['off'],
-    usage: input.initialUsage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0, usingSubscription: false, contextPercent: null, contextWindow: 0 },
+    thinkingLevel: input.thinkingLevel,
+    availableThinkingLevels: input.availableThinkingLevels,
+    usage: input.usage,
     broadcastFn: input.broadcastFn,
   }),
   states: {
