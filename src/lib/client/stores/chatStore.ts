@@ -16,7 +16,7 @@ import { writable, derived, type Readable } from 'svelte/store';
 import { createActor, type SnapshotFrom } from 'xstate';
 import { chatRouterMachine } from '$lib/client/machines/chatRouterMachine';
 import type { Conversation } from '$lib/shared/types/conversation';
-import type { AgentInfo, SessionInfo, ImageContent, ThinkingLevel } from '$lib/shared/types';
+import type { AgentInfo, SessionInfo, ImageContent, ThinkingLevel, ModelInfo } from '$lib/shared/types';
 import { defaultUsage } from '$lib/shared/conversationReducer';
 
 // ============================================================
@@ -102,6 +102,7 @@ function createChatStore() {
         title: snap.context.title,
         messages: snap.context.messages,
         agent: snap.context.agent,
+        model: snap.context.model,
         isStreaming: snap.context.isStreaming,
         createdAt: snap.context.createdAt,
         updatedAt: snap.context.updatedAt,
@@ -131,6 +132,7 @@ function createChatStore() {
         title: snap.context.title,
         messages: snap.context.messages,
         agent: snap.context.agent,
+        model: snap.context.model,
         isStreaming: snap.context.isStreaming,
         createdAt: snap.context.createdAt,
         updatedAt: snap.context.updatedAt,
@@ -142,6 +144,7 @@ function createChatStore() {
   );
 
   const agents = derived({ subscribe }, ($s) => $s.snapshot.context.agents);
+  const models = derived({ subscribe }, ($s): ModelInfo[] => $s.snapshot.context.models);
   const sessions = derived({ subscribe }, ($s) => $s.snapshot.context.sessions);
   const inputText = derived({ subscribe }, ($s) => $s.snapshot.context.inputText);
   const error = derived({ subscribe }, ($s) => $s.snapshot.context.error);
@@ -244,6 +247,18 @@ function createChatStore() {
     actor.send({ type: 'SET_THINKING_LEVEL', conversationId, thinkingLevel });
   }
 
+  function setModel(conversationId: string, provider: string, modelId: string) {
+    actor.send({ type: 'SET_MODEL', conversationId, provider, modelId });
+  }
+
+  function compact(conversationId: string, customInstructions?: string) {
+    actor.send({ type: 'COMPACT', conversationId, customInstructions });
+  }
+
+  function listModels() {
+    actor.send({ type: 'LIST_MODELS' });
+  }
+
   function listAgents() {
     actor.send({ type: 'LIST_AGENTS' });
   }
@@ -279,6 +294,7 @@ function createChatStore() {
     activeConversationId,
     activeConversation,
     agents,
+    models,
     sessions,
     inputText,
     error,
@@ -301,6 +317,9 @@ function createChatStore() {
     disposeConversation,
     setAgent,
     setThinkingLevel,
+    setModel,
+    compact,
+    listModels,
     listAgents,
     loadHistory,
     resumeSession,
@@ -324,6 +343,7 @@ export const conversations = store.conversations;
 export const activeConversationId = store.activeConversationId;
 export const activeConversation = store.activeConversation;
 export const agents = store.agents;
+export const models = store.models;
 export const sessions = store.sessions;
 export const inputText = store.inputText;
 export const error = store.error;
@@ -343,6 +363,9 @@ export const switchConversation = store.switchConversation;
 export const disposeConversation = store.disposeConversation;
 export const setAgent = store.setAgent;
 export const setThinkingLevel = store.setThinkingLevel;
+export const setModel = store.setModel;
+export const compact = store.compact;
+export const listModels = store.listModels;
 export const listAgents = store.listAgents;
 export const loadHistory = store.loadHistory;
 export const resumeSession = store.resumeSession;

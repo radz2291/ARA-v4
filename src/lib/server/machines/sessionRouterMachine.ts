@@ -53,6 +53,8 @@ export type SessionRouterEvent =
   | { type: 'SWITCH_CONVERSATION'; conversationId: string; clientId: string }
   | { type: 'SET_AGENT'; conversationId: string; agent: string | null }
   | { type: 'SET_THINKING_LEVEL'; conversationId: string; thinkingLevel: ThinkingLevel }
+  | { type: 'SET_MODEL'; conversationId: string; provider: string; modelId: string }
+  | { type: 'COMPACT'; conversationId: string; customInstructions?: string }
   | { type: 'RESUME_SESSION'; clientId: string; sessionPath: string }
   | { type: 'BRANCH_SESSION'; clientId: string; conversationId: string };
 
@@ -69,6 +71,7 @@ function getConversationSummaries(context: SessionRouterContext): ConversationSu
       title: snap.context.title,
       createdAt: snap.context.createdAt.toISOString(),
       agent: snap.context.agent || undefined,
+      model: snap.context.model,
       thinkingLevel: snap.context.thinkingLevel,
       availableThinkingLevels: snap.context.availableThinkingLevels,
       usage: snap.context.usage,
@@ -437,7 +440,9 @@ export const sessionRouterMachine = setup({
         event.type === 'ABORT' ||
         event.type === 'SWITCH_CONVERSATION' ||
         event.type === 'SET_AGENT' ||
-        event.type === 'SET_THINKING_LEVEL'
+        event.type === 'SET_THINKING_LEVEL' ||
+        event.type === 'SET_MODEL' ||
+        event.type === 'COMPACT'
       ) {
         return context.conversationActors.has(event.conversationId);
       }
@@ -503,6 +508,14 @@ export const sessionRouterMachine = setup({
           actions: ['forwardToConversation'],
         },
         SET_THINKING_LEVEL: {
+          guard: 'conversationExists',
+          actions: ['forwardToConversation'],
+        },
+        SET_MODEL: {
+          guard: 'conversationExists',
+          actions: ['forwardToConversation'],
+        },
+        COMPACT: {
           guard: 'conversationExists',
           actions: ['forwardToConversation'],
         },

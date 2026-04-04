@@ -10,6 +10,7 @@ import { sessionRouterMachine } from './machines/sessionRouterMachine';
 import { historyMachine, type SessionInfoLocal } from './machines/historyMachine';
 import type { ClientMessage } from '$lib/shared/types';
 import { discoverAgents } from './agents';
+import { getAvailableModels, shutdown as shutdownModelRegistry } from './modelRegistry';
 
 // Global actors
 let sessionRouterActor: ActorRefFrom<typeof sessionRouterMachine> | null = null;
@@ -151,6 +152,27 @@ function routeMessage(
       });
       break;
 
+    case 'SET_MODEL':
+      sessionRouter.send({
+        type: 'SET_MODEL',
+        conversationId: msg.conversationId,
+        provider: msg.provider,
+        modelId: msg.modelId,
+      });
+      break;
+
+    case 'COMPACT':
+      sessionRouter.send({
+        type: 'COMPACT',
+        conversationId: msg.conversationId,
+        customInstructions: msg.customInstructions,
+      });
+      break;
+
+    case 'LIST_MODELS':
+      handleListModels(clientId, sessionRouter);
+      break;
+
     case 'LIST_AGENTS':
       handleListAgents(clientId, sessionRouter);
       break;
@@ -174,6 +196,26 @@ function routeMessage(
         conversationId: msg.conversationId,
       });
       break;
+  }
+}
+
+/**
+ * Handle LIST_MODELS: return available models from registry.
+ */
+function handleListModels(
+  clientId: string,
+  sessionRouter: ActorRefFrom<typeof sessionRouterMachine>,
+) {
+  const snapshot = sessionRouter.getSnapshot();
+  const client = snapshot.context.clients.get(clientId);
+
+  if (client && client.ws.readyState === 1) {
+    client.ws.send(
+      JSON.stringify({
+        type: 'MODELS_LIST',
+        models: getAvailableModels(),
+      }),
+    );
   }
 }
 
@@ -271,4 +313,5 @@ export function shutdown() {
     sessionRouterActor = null;
     console.log('[WebSocket] SessionRouterMachine stopped');
   }
+  shutdownModelRegistry();
 }

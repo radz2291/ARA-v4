@@ -97,6 +97,23 @@ export interface SetThinkingLevelMessage {
   thinkingLevel: ThinkingLevel;
 }
 
+export interface SetModelMessage {
+  type: 'SET_MODEL';
+  conversationId: string;
+  provider: string;
+  modelId: string;
+}
+
+export interface CompactMessage {
+  type: 'COMPACT';
+  conversationId: string;
+  customInstructions?: string;
+}
+
+export interface ListModelsMessage {
+  type: 'LIST_MODELS';
+}
+
 export type ClientMessage =
   | CreateConversationMessage
   | SendMessageMessage
@@ -108,7 +125,10 @@ export type ClientMessage =
   | LoadHistoryMessage
   | ResumeSessionMessage
   | BranchSessionMessage
-  | SetThinkingLevelMessage;
+  | SetThinkingLevelMessage
+  | SetModelMessage
+  | CompactMessage
+  | ListModelsMessage;
 
 // ============================================================
 // SERVER → CLIENT MESSAGES
@@ -119,6 +139,7 @@ export interface ConversationSummary {
   title: string;
   createdAt: string;
   agent?: string;
+  model?: { provider: string; modelId: string } | null;
   thinkingLevel?: ThinkingLevel;
   availableThinkingLevels?: ThinkingLevel[];
   usage?: UsageData;
@@ -174,6 +195,18 @@ export interface ThinkingLevelChangedMessage {
   availableThinkingLevels: ThinkingLevel[];
 }
 
+export interface ModelChangedMessage {
+  type: 'MODEL_CHANGED';
+  conversationId: string;
+  provider: string;
+  modelId: string;
+}
+
+export interface ModelsListMessage {
+  type: 'MODELS_LIST';
+  models: ModelInfo[];
+}
+
 export interface ErrorMessage {
   type: 'ERROR';
   message: string;
@@ -191,6 +224,8 @@ export type ServerMessage =
   | HistoryLoadedMessage
   | SessionResumedMessage
   | ThinkingLevelChangedMessage
+  | ModelChangedMessage
+  | ModelsListMessage
   | ErrorMessage;
 
 // ============================================================
@@ -215,4 +250,15 @@ export interface SessionInfo {
   messageCount: number;
   cwd: string;
   timestamp: string;
+}
+
+// ============================================================
+// MODEL INFO (for model listing)
+// ============================================================
+
+export interface ModelInfo {
+  id: string;
+  provider: string;
+  name: string;
+  thinkingSupported: boolean;
 }

@@ -26,6 +26,7 @@ export interface ClientConversationContext {
   title: string;
   messages: DisplayMessage[];
   agent: string | null;
+  model: { provider: string; modelId: string } | null;
   isStreaming: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -49,6 +50,7 @@ export type ClientConversationEvent =
   | { type: 'ABORT' }
   | { type: 'SET_TITLE'; title: string }
   | { type: 'SET_AGENT'; agent: string | null }
+  | { type: 'SET_MODEL'; provider: string; modelId: string }
   | { type: 'SET_THINKING_LEVEL'; thinkingLevel: ThinkingLevel; availableThinkingLevels?: ThinkingLevel[] };
 
 export interface ClientConversationInput {
@@ -56,6 +58,7 @@ export interface ClientConversationInput {
   title: string;
   messages: DisplayMessage[];
   agent: string | null;
+  model: { provider: string; modelId: string } | null;
   isStreaming: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -143,6 +146,14 @@ export const clientConversationMachine = setup({
         ...(event.availableThinkingLevels ? { availableThinkingLevels: event.availableThinkingLevels } : {}),
       };
     }),
+
+    // Update model (from MODEL_CHANGED forwarded by router)
+    setModel: assign(({ context, event }) => {
+      if (event.type !== 'SET_MODEL') return {};
+      return {
+        model: { provider: event.provider, modelId: event.modelId },
+      };
+    }),
   },
   guards: {
     isAgentEnd: ({ event }) => {
@@ -162,6 +173,7 @@ export const clientConversationMachine = setup({
     title: input.title,
     messages: input.messages,
     agent: input.agent,
+    model: input.model ?? null,
     isStreaming: input.isStreaming,
     createdAt: input.createdAt,
     updatedAt: input.updatedAt,
@@ -174,6 +186,7 @@ export const clientConversationMachine = setup({
     SET_TITLE: { actions: 'setTitle' },
     SET_AGENT: { actions: 'setAgent' },
     SET_THINKING_LEVEL: { actions: 'setThinkingLevel' },
+    SET_MODEL: { actions: 'setModel' },
   },
   states: {
     idle: {

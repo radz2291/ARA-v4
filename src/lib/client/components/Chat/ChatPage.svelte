@@ -11,6 +11,7 @@
     abort,
     setThinkingLevel,
     branchSession,
+    compact,
   } from '$lib/client/stores/chatStore';
   import type { ThinkingLevel } from '$lib/shared/types';
   import MessageList from '$lib/client/components/Chat/MessageList.svelte';
@@ -29,6 +30,16 @@
       branchSession($activeConversationId);
     }
   }
+
+  function handleCompact() {
+    if ($activeConversationId) {
+      compact($activeConversationId);
+    }
+  }
+
+  const modelDisplayName = $derived(
+    $activeConversation?.model?.modelId ?? 'default',
+  );
 
   function cycleThinkingLevel() {
     if (!$activeConversationId) return;
@@ -75,6 +86,14 @@
     <!-- Conversation Toolbar -->
     <div class="flex items-center justify-between px-4 py-2 border-b border-gray-700/50 bg-gray-900/30 shrink-0">
       <div class="flex items-center gap-2">
+        <!-- Model Badge (clickable → /models) -->
+        <a
+          href="/models"
+          class="text-xs px-2 py-1 rounded-full bg-blue-600/20 text-blue-400 border border-blue-600/30 hover:bg-blue-600/30 transition-colors cursor-pointer"
+          title="Change model"
+        >
+          {modelDisplayName}
+        </a>
         <!-- Thinking Level -->
         {#if thinkingSupported}
           {#if $activeThinkingLevel !== 'off'}
@@ -135,6 +154,18 @@
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </button>
+        {/if}
+        <!-- Compact Button -->
+        {#if $activeConversation.messages.length > 0}
+          <button
+            onclick={handleCompact}
+            class="p-2 rounded-lg hover:bg-gray-700/50 text-gray-400 hover:text-gray-200 transition-colors"
+            title="Compress context"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
             </svg>
           </button>
         {/if}

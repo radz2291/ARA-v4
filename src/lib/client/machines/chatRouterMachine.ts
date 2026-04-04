@@ -23,6 +23,7 @@ import type {
   AgentInfo,
   SessionInfo,
   ThinkingLevel,
+  ModelInfo,
 } from '$lib/shared/types';
 import type { SdkEvent } from '$lib/shared/types/sdk';
 import type { DisplayMessage } from '$lib/shared/types/conversation';
@@ -39,6 +40,7 @@ export interface ChatRouterContext {
   conversationActors: Map<string, ActorRefFrom<typeof clientConversationMachine>>;
   activeConversationId: string | null;
   agents: AgentInfo[];
+  models: ModelInfo[];
   sessions: SessionInfo[];
   inputText: string;
   error: string | null;
@@ -56,6 +58,9 @@ type ClientActionEvent =
   | { type: 'DISPOSE_CONVERSATION'; conversationId: string }
   | { type: 'SET_AGENT'; conversationId: string; agent: string | null }
   | { type: 'SET_THINKING_LEVEL'; conversationId: string; thinkingLevel: ThinkingLevel }
+  | { type: 'SET_MODEL'; conversationId: string; provider: string; modelId: string }
+  | { type: 'COMPACT'; conversationId: string; customInstructions?: string }
+  | { type: 'LIST_MODELS' }
   | { type: 'LIST_AGENTS' }
   | { type: 'LOAD_HISTORY' }
   | { type: 'RESUME_SESSION'; sessionPath: string }
@@ -82,6 +87,8 @@ type ServerEvent =
   | { type: 'HISTORY_LOADED'; sessions: SessionInfo[] }
   | { type: 'SESSION_RESUMED'; conversation: ConversationSummary; messages: DisplayMessage[] }
   | { type: 'THINKING_LEVEL_CHANGED'; conversationId: string; thinkingLevel: ThinkingLevel; availableThinkingLevels: ThinkingLevel[] }
+  | { type: 'MODEL_CHANGED'; conversationId: string; provider: string; modelId: string }
+  | { type: 'MODELS_LIST'; models: import('$lib/shared/types').ModelInfo[] }
   | { type: 'ERROR'; message: string; conversationId?: string; code?: string };
 
 export type ChatRouterEvent = ClientActionEvent | TransportEvent | ServerEvent | TransportSendEvent;
@@ -101,6 +108,8 @@ function unpackServerMessage(msg: ServerMessage): ServerEvent {
     case 'HISTORY_LOADED':
     case 'SESSION_RESUMED':
     case 'THINKING_LEVEL_CHANGED':
+    case 'MODEL_CHANGED':
+    case 'MODELS_LIST':
     case 'ERROR':
       return { ...msg } as ServerEvent;
     default:
@@ -195,6 +204,7 @@ export const chatRouterMachine = setup({
           title: summary.title,
           messages: [],
           agent: summary.agent || null,
+          model: summary.model ?? null,
           isStreaming: false,
           createdAt: new Date(summary.createdAt),
           updatedAt: new Date(),
@@ -223,6 +233,7 @@ export const chatRouterMachine = setup({
           title: summary.title,
           messages: event.messages,
           agent: summary.agent || null,
+          model: summary.model ?? null,
           isStreaming: false,
           createdAt: new Date(summary.createdAt),
           updatedAt: new Date(),
@@ -259,6 +270,7 @@ export const chatRouterMachine = setup({
               title: summary.title,
               messages: [],
               agent: summary.agent || null,
+              model: summary.model ?? null,
               isStreaming: false,
               createdAt: new Date(summary.createdAt),
               updatedAt: new Date(),
@@ -344,6 +356,18 @@ export const chatRouterMachine = setup({
       },
     ),
 
+    /** Forward MODEL_CHANGED → SET_MODEL to child */
+    forwardModelUpdate: sendTo(
+      ({ context, event }) => {
+        if (event.type !== 'MODEL_CHANGED') return undefined as any;
+        return context.conversationActors.get(event.conversationId)!;
+      },
+      ({ event }) => {
+        if (event.type !== 'MODEL_CHANGED') return {} as any;
+        return { type: 'SET_MODEL', provider: event.provider, modelId: event.modelId };
+      },
+    ),
+
     // ===========================================================
     // TRANSPORT FORWARDING
     // ===========================================================
@@ -366,7 +390,9 @@ export const chatRouterMachine = setup({
         event.type === 'SWITCH_CONVERSATION' ||
         event.type === 'DISPOSE_CONVERSATION' ||
         event.type === 'SET_AGENT' ||
-        event.type === 'SET_THINKING_LEVEL'
+        event.type === 'SET_THINKING_LEVEL' ||
+        event.type === 'SET_MODEL' ||
+        event.type === 'COMPACT'
       ) {
         return context.conversationActors.has(event.conversationId);
       }
@@ -376,7 +402,8 @@ export const chatRouterMachine = setup({
       if (
         event.type === 'SDK_EVENT' ||
         event.type === 'CONVERSATION_UPDATED' ||
-        event.type === 'THINKING_LEVEL_CHANGED'
+        event.type === 'THINKING_LEVEL_CHANGED' ||
+        event.type === 'MODEL_CHANGED'
       ) {
         return context.conversationActors.has(event.conversationId);
       }
@@ -393,6 +420,7 @@ export const chatRouterMachine = setup({
     conversationActors: new Map(),
     activeConversationId: null,
     agents: [],
+    models: [],
     sessions: [],
     inputText: '',
     error: null,
@@ -481,6 +509,12 @@ export const chatRouterMachine = setup({
             return { error: event.message };
           }),
         },
+        MODELS_LIST: {
+          actions: assign(({ event }) => {
+            if (event.type !== 'MODELS_LIST') return {};
+            return { models: event.models };
+          }),
+        },
 
         // --- Child lifecycle ---
         CONVERSATION_CREATED: { actions: ['spawnOnCreated'] },
@@ -500,6 +534,10 @@ export const chatRouterMachine = setup({
         THINKING_LEVEL_CHANGED: {
           guard: 'targetConversationExists',
           actions: ['forwardThinkingLevelUpdate'],
+        },
+        MODEL_CHANGED: {
+          guard: 'targetConversationExists',
+          actions: ['forwardModelUpdate'],
         },
 
         // --- Active conversation ---
@@ -522,6 +560,15 @@ export const chatRouterMachine = setup({
           guard: 'hasConversation',
           actions: ['forwardToTransport'],
         },
+        SET_MODEL: {
+          guard: 'hasConversation',
+          actions: ['forwardToTransport'],
+        },
+        COMPACT: {
+          guard: 'hasConversation',
+          actions: ['forwardToTransport'],
+        },
+        LIST_MODELS: { actions: ['forwardToTransport'] },
         LIST_AGENTS: { actions: ['forwardToTransport'] },
         LOAD_HISTORY: { actions: ['forwardToTransport'] },
         RESUME_SESSION: { actions: ['forwardToTransport'] },

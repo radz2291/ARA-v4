@@ -41,7 +41,17 @@ export interface AssistantMessage {
   isStreaming?: boolean;
 }
 
-export type DisplayMessage = UserMessage | AssistantMessage;
+export interface SystemMessage {
+  role: 'system';
+  id: string;
+  content: string;
+  systemType: 'compaction';
+  status: 'running' | 'completed';
+  tokensBefore?: number;
+  timestamp: number;
+}
+
+export type DisplayMessage = UserMessage | AssistantMessage | SystemMessage;
 
 // ============================================================
 // CONVERSATION STATE
@@ -52,6 +62,7 @@ export interface Conversation {
   title: string;
   messages: DisplayMessage[];
   agent: string | null;
+  model: { provider: string; modelId: string } | null;
   isStreaming: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -92,6 +103,22 @@ export function createAssistantMessage(): AssistantMessage {
     toolCalls: [],
     timestamp: Date.now(),
     isStreaming: true,
+  };
+}
+
+export function createSystemMessage(
+  systemType: SystemMessage['systemType'],
+  status: SystemMessage['status'],
+  tokensBefore?: number,
+): SystemMessage {
+  return {
+    role: 'system',
+    id: crypto.randomUUID(),
+    content: status === 'running' ? 'Compressing context...' : 'Context compressed',
+    systemType,
+    status,
+    tokensBefore,
+    timestamp: Date.now(),
   };
 }
 

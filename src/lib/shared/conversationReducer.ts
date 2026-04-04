@@ -12,8 +12,8 @@
 import type { SdkEvent, KnownSdkEvent } from '$lib/shared/types/sdk';
 import { isKnownSdkEvent } from '$lib/shared/types/sdk';
 import type { ThinkingLevel } from '$lib/shared/types/events';
-import type { Conversation, AssistantMessage } from '$lib/shared/types/conversation';
-import { createAssistantMessage, isAssistantMessage } from '$lib/shared/types/conversation';
+import type { Conversation, AssistantMessage, SystemMessage } from '$lib/shared/types/conversation';
+import { createAssistantMessage, createSystemMessage, isAssistantMessage } from '$lib/shared/types/conversation';
 
 // ============================================================
 // PUBLIC API
@@ -179,6 +179,29 @@ function applyKnownSdkEventToConv(
       newIsStreaming = true;
       break;
     }
+
+    case 'compaction_start': {
+      newMessages.push(createSystemMessage('compaction', 'running'));
+      break;
+    }
+
+    case 'compaction_end': {
+      // Find the running compaction banner and update it to completed
+      const bannerIdx = newMessages.findLastIndex(
+        (m) => m.role === 'system' && (m as SystemMessage).systemType === 'compaction' && (m as SystemMessage).status === 'running',
+      );
+      if (bannerIdx !== -1) {
+        const banner = newMessages[bannerIdx] as SystemMessage;
+        const tokensBefore = sdkEvent.result?.tokensBefore;
+        newMessages[bannerIdx] = {
+          ...banner,
+          status: 'completed',
+          content: tokensBefore ? `Context compressed (was ${formatTokenCount(tokensBefore)} tokens)` : 'Context compressed',
+          tokensBefore,
+        };
+      }
+      break;
+    }
   }
 
   return {
@@ -222,3 +245,19 @@ export const defaultUsage: {
   contextPercent: null,
   contextWindow: 0,
 });
+
+/** Apply a model change to a Conversation. */
+export function applyModelChange(
+  conv: Conversation,
+  provider: string,
+  modelId: string,
+): Conversation {
+  return { ...conv, model: { provider, modelId } };
+}
+
+/** Format token count for display (e.g., 52300 → "52.3k"). */
+function formatTokenCount(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return String(tokens);
+}

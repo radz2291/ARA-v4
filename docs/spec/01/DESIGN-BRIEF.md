@@ -1,16 +1,13 @@
 # Design Brief: Pi → ARA Feature Port (Batch 01)
 
-**Status:** Pending Approval  
-**Date:** 2026-04-03  
-**Scope:** 9 features ported from Pi SDK to ARA frontend
-
----
+**Status:** Pending Approval**Date:** 2026-04-03**Scope:** 9 features ported from Pi SDK to ARA frontend
 
 ## Overview
 
 ARA wraps the Pi SDK into a multi-agent chat UI. The core chat loop (send → stream → display) works, but Pi exposes several control-plane features that ARA users cannot access. This brief covers all 9 features needed to reach parity with Pi's essential UX.
 
 **UI conventions:**
+
 - Toolbar items live in the `ChatPage.svelte` conversation toolbar
 - No modal popups or dropdowns — use focus pages (like existing `/agents` pattern)
 - Keep it simple
@@ -18,14 +15,12 @@ ARA wraps the Pi SDK into a multi-agent chat UI. The core chat loop (send → st
 **Implementation order:**
 
 | Phase | Features | Rationale |
-|-------|----------|-----------|
+| --- | --- | --- |
 | 1 | Abort, Thinking Level, Token Usage | Small changes, same files, immediate UX impact |
 | 2 | Model Selection, Compaction UX | New event types + new page/component |
 | 3 | Steer Queue | Changes input behavior during streaming |
 | 4 | Image Upload, Session Naming | Polish |
 | 5 | Tree Navigation | Largest feature, needs most design thought |
-
----
 
 ## Part A — Actor Topology
 
@@ -36,13 +31,14 @@ No new actors. All features are changes to **existing** actors.
 #### `conversationMachine` (server)
 
 | Aspect | Current | After |
-|--------|---------|-------|
+| --- | --- | --- |
 | Responsibility | One SDK session lifecycle | Same + model/thinking/compact/steer dispatch |
-| State owned | `session`, `agentRef`, `clientIds`, `title` | Same + `model` (provider + modelId), `thinkingLevel`, `usage` (cumulative tokens/cost) |
-| Events received | `SEND_MESSAGE`, `ABORT`, `SET_AGENT`, `ADD_CLIENT`, `REMOVE_CLIENT`, `DISPOSE`, `SDK_EVENT`, `SUBSCRIPTION_ERROR` | Same + `SET_MODEL`, `SET_THINKING_LEVEL`, `STEER`, `COMPACT`, `SET_SESSION_NAME` |
-| Events sent (broadcasts) | `SDK_EVENT`, `ERROR`, `CONVERSATION_UPDATED` | Same + `MODEL_CHANGED`, `THINKING_LEVEL_CHANGED`, `SESSION_NAME_CHANGED` |
+| State owned | session, agentRef, clientIds, title | Same + model (provider + modelId), thinkingLevel, usage (cumulative tokens/cost) |
+| Events received | SEND_MESSAGE, ABORT, SET_AGENT, ADD_CLIENT, REMOVE_CLIENT, DISPOSE, SDK_EVENT, SUBSCRIPTION_ERROR | Same + SET_MODEL, SET_THINKING_LEVEL, STEER, COMPACT, SET_SESSION_NAME |
+| Events sent (broadcasts) | SDK_EVENT, ERROR, CONVERSATION_UPDATED | Same + MODEL_CHANGED, THINKING_LEVEL_CHANGED, SESSION_NAME_CHANGED |
 
 **Context additions:**
+
 ```ts
 interface ConversationContext {
   // ... existing ...
@@ -78,11 +74,12 @@ This is NOT an actor — it's a read-only data accessor. Justified under §8.4 e
 #### `clientConversationMachine` (client)
 
 | Aspect | Current | After |
-|--------|---------|-------|
-| State owned | `messages`, `isStreaming`, `title`, `agent` | Same + `model`, `thinkingLevel`, `usage`, `compactionStatus` |
-| Events received | `SDK_EVENT`, `ADD_USER_MESSAGE`, `ABORT`, `SET_TITLE`, `SET_AGENT` | Same + `SET_MODEL`, `SET_THINKING_LEVEL`, `STEER_QUEUED`, `SET_SESSION_NAME` |
+| --- | --- | --- |
+| State owned | messages, isStreaming, title, agent | Same + model, thinkingLevel, usage, compactionStatus |
+| Events received | SDK_EVENT, ADD_USER_MESSAGE, ABORT, SET_TITLE, SET_AGENT | Same + SET_MODEL, SET_THINKING_LEVEL, STEER_QUEUED, SET_SESSION_NAME |
 
 **Context additions:**
+
 ```ts
 interface ClientConversationContext {
   // ... existing ...
@@ -104,8 +101,6 @@ No context changes. New forwarded events + new route-level events.
 - `/tree` — Session tree navigation page
 
 Both follow the existing `/agents` pattern: navigate to page → select → navigate back to `/chat`.
-
----
 
 ## Part B — Event Catalog
 
@@ -252,45 +247,41 @@ State:      context.queuedMessages = [...queuedMessages, text]
 Trigger:    User presses Enter while streaming
 ```
 
----
-
 ## Part C — File Change Map
 
 ### Shared Types
 
 | File | Change | New/Modified |
-|------|--------|--------------|
-| `src/lib/shared/types/events.ts` | Add 6 ClientMessage types, 4 ServerMessage types, `ModelInfo` type | Modified |
-| `src/lib/shared/types/sdk.ts` | Add `compaction_start`, `compaction_end` to known types. Expand `agent_end` to carry `usage` payload | Modified |
-| `src/lib/shared/types/conversation.ts` | Add `CompactionBannerMessage` to `DisplayMessage` union. Add usage fields to `Conversation` | Modified |
-| `src/lib/shared/conversationReducer.ts` | Handle `compaction_start`, `compaction_end`, `agent_end` (usage). Handle `STEER_QUEUED` | Modified |
+| --- | --- | --- |
+| src/lib/shared/types/events.ts | Add 6 ClientMessage types, 4 ServerMessage types, ModelInfo type | Modified |
+| src/lib/shared/types/sdk.ts | Add compaction_start, compaction_end to known types. Expand agent_end to carry usage payload | Modified |
+| src/lib/shared/types/conversation.ts | Add CompactionBannerMessage to DisplayMessage union. Add usage fields to Conversation | Modified |
+| src/lib/shared/conversationReducer.ts | Handle compaction_start, compaction_end, agent_end (usage). Handle STEER_QUEUED | Modified |
 
 ### Server
 
 | File | Change | New/Modified |
-|------|--------|--------------|
-| `src/lib/server/modelRegistry.ts` | New file — singleton model registry accessor | **New** |
-| `src/lib/server/websocket.ts` | Add route cases for `SET_MODEL`, `SET_THINKING_LEVEL`, `STEER`, `COMPACT`, `SET_SESSION_NAME`, `LIST_MODELS`. Init model registry. | Modified |
-| `src/lib/server/machines/sessionRouterMachine.ts` | Add forwarded events: `SET_MODEL`, `SET_THINKING_LEVEL`, `STEER`, `COMPACT`, `SET_SESSION_NAME` | Modified |
-| `src/lib/server/machines/conversationMachine.ts` | Add context fields (`model`, `thinkingLevel`, `usage`). Add actions for new events. Handle `agent_end` usage extraction. Handle compaction events. | Modified |
-| `src/lib/server/sessionFactory.ts` | No changes needed — model/thinking level are set on the session after creation via `setModel()`/`setThinkingLevel()` | — |
+| --- | --- | --- |
+| src/lib/server/modelRegistry.ts | New file — singleton model registry accessor | New |
+| src/lib/server/websocket.ts | Add route cases for SET_MODEL, SET_THINKING_LEVEL, STEER, COMPACT, SET_SESSION_NAME, LIST_MODELS. Init model registry. | Modified |
+| src/lib/server/machines/sessionRouterMachine.ts | Add forwarded events: SET_MODEL, SET_THINKING_LEVEL, STEER, COMPACT, SET_SESSION_NAME | Modified |
+| src/lib/server/machines/conversationMachine.ts | Add context fields (model, thinkingLevel, usage). Add actions for new events. Handle agent_end usage extraction. Handle compaction events. | Modified |
+| src/lib/server/sessionFactory.ts | No changes needed — model/thinking level are set on the session after creation via setModel()/setThinkingLevel() | — |
 
 ### Client
 
 | File | Change | New/Modified |
-|------|--------|--------------|
-| `src/lib/client/machines/chatRouterMachine.ts` | Add forwarded events + `MODELS_LIST` assign. Add `models` to context. | Modified |
-| `src/lib/client/machines/conversationMachine.ts` | Add context fields (`model`, `thinkingLevel`, `usage`, `compactionStatus`, `queuedMessages`). Add actions for new events. | Modified |
-| `src/lib/client/stores/chatStore.ts` | Expose `models`, `activeModel`, `activeThinkingLevel`, `activeUsage` derived stores. Add `setModel()`, `setThinkingLevel()`, `steer()`, `compact()`, `setSessionName()`, `listModels()` helpers. | Modified |
-| `src/lib/client/components/Chat/ChatPage.svelte` | Toolbar: add model badge, thinking level toggle, usage badge, stop button, compact button. Wire abort. | Modified |
-| `src/lib/client/components/Chat/ChatInput.svelte` | Enable textarea during streaming. Enter during streaming = steer. Show queued message count. Paste/drop images + preview. | Modified |
-| `src/lib/client/components/Chat/MessageList.svelte` | Render `CompactionBannerMessage` entries | Modified |
-| `src/lib/client/components/Chat/CompactionBanner.svelte` | Inline banner for compaction status | **New** |
-| `src/lib/client/components/Layout/Sidebar.svelte` | Inline edit on double-click conversation title | Modified |
-| `src/routes/models/+page.svelte` | Model selection focus page (list available models, select, navigate back) | **New** |
-| `src/routes/tree/+page.svelte` | Session tree navigation page (Phase 5 only) | **New** |
-
----
+| --- | --- | --- |
+| src/lib/client/machines/chatRouterMachine.ts | Add forwarded events + MODELS_LIST assign. Add models to context. | Modified |
+| src/lib/client/machines/conversationMachine.ts | Add context fields (model, thinkingLevel, usage, compactionStatus, queuedMessages). Add actions for new events. | Modified |
+| src/lib/client/stores/chatStore.ts | Expose models, activeModel, activeThinkingLevel, activeUsage derived stores. Add setModel(), setThinkingLevel(), steer(), compact(), setSessionName(), listModels() helpers. | Modified |
+| src/lib/client/components/Chat/ChatPage.svelte | Toolbar: add model badge, thinking level toggle, usage badge, stop button, compact button. Wire abort. | Modified |
+| src/lib/client/components/Chat/ChatInput.svelte | Enable textarea during streaming. Enter during streaming = steer. Show queued message count. Paste/drop images + preview. | Modified |
+| src/lib/client/components/Chat/MessageList.svelte | Render CompactionBannerMessage entries | Modified |
+| src/lib/client/components/Chat/CompactionBanner.svelte | Inline banner for compaction status | New |
+| src/lib/client/components/Layout/Sidebar.svelte | Inline edit on double-click conversation title | Modified |
+| src/routes/models/+page.svelte | Model selection focus page (list available models, select, navigate back) | New |
+| src/routes/tree/+page.svelte | Session tree navigation page (Phase 5 only) | New |
 
 ## Feature-by-Feature UI Specification
 
@@ -304,23 +295,24 @@ Toolbar:  [model badge] [🧠 med] [agent]  [12.4k · $0.03]  [■ Stop] [⚡ Br
 ```
 
 **Behavior:**
+
 - Clicking Stop calls `abort()` (already exists in store)
 - Button hidden when not streaming
 
 **Files:** `ChatPage.svelte` only
-
----
 
 ### Feature 2: Model Selection
 
 **Placement:** Clickable model badge in toolbar → navigates to `/models` focus page
 
 **Toolbar badge:**
+
 ```
 [model: claude-sonnet-4]  ← clickable, navigates to /models
 ```
 
 **/models page** (follows /agents pattern):
+
 ```
 ┌─────────────────────────────────────────┐
 │ ← Back to Chat            Model Selection│
@@ -343,14 +335,13 @@ Toolbar:  [model badge] [🧠 med] [agent]  [12.4k · $0.03]  [■ Stop] [⚡ Br
 ```
 
 **Behavior:**
+
 - Click model → calls `setModel(conversationId, provider, modelId)` → navigates back to `/chat`
 - Groups models by provider
 - Current model highlighted
 - Only shown when conversation is active
 
 **Files:** `ChatPage.svelte` (badge), `/models/+page.svelte` (new), `chatStore.ts`, `Header.svelte` or `Sidebar.svelte` (nav link)
-
----
 
 ### Feature 3: Thinking Level Control
 
@@ -361,14 +352,13 @@ Toolbar:  [model badge] [🧠 med] [agent]  [12.4k · $0.03]  [■ Stop] [⚡ Br
 ```
 
 **Behavior:**
+
 - Single click cycles through levels
 - Badge shows current level (abbreviated)
 - Calls `setThinkingLevel(conversationId, level)` immediately on click
 - No navigation — instant toggle
 
 **Files:** `ChatPage.svelte` only
-
----
 
 ### Feature 4: Token Usage / Cost Display
 
@@ -379,14 +369,13 @@ Toolbar:  [model badge] [🧠 med] [agent]  [12.4k · $0.03]  [■ Stop] [⚡ Br
 ```
 
 **Behavior:**
+
 - Updates after each `agent_end` event
 - Shows: total tokens (abbreviated: `12.4k`, `1.2M`) and cumulative cost
 - Starts at `0 · $0.00`
 - Read-only — no interaction
 
 **Files:** `ChatPage.svelte`, `conversationReducer.ts` (accumulate usage), `sdk.ts` (expand `agent_end` type)
-
----
 
 ### Feature 5: Compaction UX
 
@@ -403,19 +392,19 @@ Messages:
 ```
 
 **Behavior:**
+
 - `compaction_start` → insert banner with spinner: `⏳ Compressing context...`
 - `compaction_end` → update banner with final state: `✦ Context compressed (was X tokens)`
 - Banner is a `DisplayMessage` with role `system` — not user or assistant
 - Manual trigger via compact button in toolbar (appears when conversation has > 5 messages)
 
 **Manual trigger button in toolbar:**
+
 ```
 [🔧 Compact]  ← only visible when conversation has history
 ```
 
 **Files:** `CompactionBanner.svelte` (new), `MessageList.svelte`, `conversationReducer.ts`, `conversation.ts` (add system message type), `ChatPage.svelte` (compact button)
-
----
 
 ### Feature 6: Message Queue (Steer)
 
@@ -433,6 +422,7 @@ When not streaming:
 ```
 
 **Behavior:**
+
 - Textarea is always enabled
 - When streaming: Enter / Send → calls `steer(text)`, shows queued message below textarea
 - Queued messages shown as dismissable chips
@@ -440,8 +430,6 @@ When not streaming:
 - When steer message is delivered by SDK, it appears as normal user message in stream — remove from queue at that point
 
 **Files:** `ChatInput.svelte`, `clientConversationMachine.ts` (queue state), `chatStore.ts` (steer helper)
-
----
 
 ### Feature 7: Image Paste / Upload
 
@@ -453,6 +441,7 @@ When not streaming:
 ```
 
 **Behavior:**
+
 - Ctrl+V with clipboard image → capture, show preview
 - Drag and drop image file → capture, show preview
 - Previews shown as small thumbnails below textarea with × to remove
@@ -460,8 +449,6 @@ When not streaming:
 - Images stored as `ImageContent[]` in component state, cleared on send
 
 **Files:** `ChatInput.svelte` only
-
----
 
 ### Feature 8: Session Naming
 
@@ -473,14 +460,13 @@ Editing:  💬 [Renamed title____] ✅ 🗑  ← double-click to enter edit mode
 ```
 
 **Behavior:**
+
 - Double-click conversation title → enters edit mode (inline text input)
 - Enter saves → calls `setSessionName(conversationId, name)`
 - Escape cancels → reverts to previous title
 - Click elsewhere (blur) saves
 
 **Files:** `Sidebar.svelte` only
-
----
 
 ### Feature 9: Session Tree Navigation
 
@@ -508,6 +494,7 @@ Toolbar:  [🌳 Tree]  ← navigates to /tree
 ```
 
 **Behavior:**
+
 - Shows tree of entries for active conversation's session
 - Each node shows truncated message content
 - Current position highlighted
@@ -516,6 +503,7 @@ Toolbar:  [🌳 Tree]  ← navigates to /tree
 - Labels/bookmarks shown if present
 
 **Server requirements:**
+
 - New `GET_TREE` ClientMessage → returns tree structure from `sessionManager.getTree()`
 - New `NAVIGATE_TREE` ClientMessage with `{ conversationId, targetId }` → calls `session.navigateTree(targetId)`
 - After navigation, client needs to rebuild message display from the new position
@@ -523,8 +511,6 @@ Toolbar:  [🌳 Tree]  ← navigates to /tree
 **This is the most complex feature. Recommend a dedicated design session before implementation.**
 
 **Files:** `/tree/+page.svelte` (new), `chatStore.ts`, `sessionRouterMachine.ts`, `conversationMachine.ts`, `events.ts`, `websocket.ts`
-
----
 
 ## Updated Toolbar Layout (All Features Combined)
 
@@ -535,10 +521,7 @@ Toolbar:  [🌳 Tree]  ← navigates to /tree
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-Left side: conversation identity (model, thinking, agent)  
-Right side: actions and status (usage, compact, stop, branch, settings)
-
----
+Left side: conversation identity (model, thinking, agent)Right side: actions and status (usage, compact, stop, branch, settings)
 
 ## Action Count Check (§8.3 — max 15 per machine)
 
@@ -577,8 +560,6 @@ type SessionAction =
 This keeps the event count at 10 (replacing 2 events with 1). The handler is still trivial — switch on `payload.action` and call the corresponding SDK method. No business logic enters the machine.
 
 **Revised total: 10 events.** At the limit. ✓
-
----
 
 ## New Shared Types Summary
 
@@ -699,16 +680,10 @@ interface UsagePayload {
 }
 ```
 
----
-
 ## Risks and Open Questions
 
 1. **Model listing requires ModelRegistry on server.** Currently each session creates its own `ModelRegistry`. We need a shared one for `LIST_MODELS`. The singleton pattern is safe (read-only, no growth) but needs the `auth.json` to have valid credentials.
-
 2. **agent_end usage payload structure** — I assumed it matches Pi's `Usage` type from the session docs. This needs verification against the actual SDK event shape at implementation time.
-
 3. **Steer queue synchronization** — When a steer message is queued client-side but the session ends before delivery, the queue should be cleared. The `agent_end` event handler on the client should clear `queuedMessages`.
-
 4. **Tree navigation rebuilds the message list.** After `navigateTree()`, the client's DisplayMessage[] is stale (it was built incrementally from streaming). The server needs to send a `SESSION_NAVIGATED` message with rebuilt DisplayMessage[] so the client can replace its state.
-
 5. **Session name in sidebar vs router.** The session name is stored in the Pi session file via `appendSessionInfo()`. On server restart / reconnect, the history list needs to surface session names instead of first-message excerpts. This may require updating `historyMachine.ts` to read session names.

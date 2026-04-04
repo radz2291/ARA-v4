@@ -45,7 +45,9 @@ export type KnownSdkEvent =
       contextWindow: number;
     } }
   | { type: 'auto_retry_start'; errorMessage?: string }
-  | { type: 'auto_retry_end'; success?: boolean; finalError?: string };
+  | { type: 'auto_retry_end'; success?: boolean; finalError?: string }
+  | { type: 'compaction_start'; reason: 'manual' | 'threshold' | 'overflow' }
+  | { type: 'compaction_end'; reason: 'manual' | 'threshold' | 'overflow'; result?: { tokensBefore: number }; aborted?: boolean };
 
 /**
  * Loose fallback for unrecognised SDK events we just forward to the client.
@@ -72,6 +74,8 @@ const knownTypes = new Set([
   'agent_end',
   'auto_retry_start',
   'auto_retry_end',
+  'compaction_start',
+  'compaction_end',
 ]);
 
 // ============================================================

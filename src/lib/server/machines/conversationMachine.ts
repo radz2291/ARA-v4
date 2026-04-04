@@ -21,6 +21,7 @@ export interface ConversationContext {
   agentRef: { current: string | null };
   agent: string | null;
   title: string;
+  model: { provider: string; modelId: string } | null;
   clientIds: Set<string>;
   createdAt: Date;
   thinkingLevel: ThinkingLevel;
@@ -43,6 +44,8 @@ export type ConversationEvent =
   | { type: 'ABORT' }
   | { type: 'SET_AGENT'; agent: string | null }
   | { type: 'SET_THINKING_LEVEL'; thinkingLevel: ThinkingLevel }
+  | { type: 'SET_MODEL'; provider: string; modelId: string }
+  | { type: 'COMPACT'; customInstructions?: string }
   | { type: 'ADD_CLIENT'; clientId: string }
   | { type: 'REMOVE_CLIENT'; clientId: string }
   | { type: 'DISPOSE' }
@@ -59,6 +62,7 @@ export interface ConversationSpawnInput {
   createdAt: Date;
   displayMessages?: DisplayMessage[];
   initialUsage?: ConversationContext['usage'];
+  initialModel?: ConversationContext['model'];
   initialThinkingLevel?: ThinkingLevel;
   initialAvailableThinkingLevels?: ThinkingLevel[];
   broadcastFn: (clientIds: Set<string>, message: ServerMessage) => void;
@@ -221,6 +225,53 @@ export const conversationMachine = setup({
         availableThinkingLevels: availableLevels,
       });
     },
+
+    // --- SET_MODEL ---
+    assignSetModel: assign(({ context, event }) => {
+      if (event.type !== 'SET_MODEL') return context;
+      return { ...context, model: { provider: event.provider, modelId: event.modelId } };
+    }),
+
+    effectSetModel: ({ context, event }) => {
+      if (event.type !== 'SET_MODEL') return;
+      const model = context.session.modelRegistry.find(event.provider, event.modelId);
+      if (!model) {
+        context.broadcastFn(context.clientIds, {
+          type: 'ERROR',
+          message: `Model not found: ${event.provider}/${event.modelId}`,
+          conversationId: context.id,
+          code: 'MODEL_NOT_FOUND',
+        });
+        return;
+      }
+      context.session.setModel(model).catch((err) => {
+        context.broadcastFn(context.clientIds, {
+          type: 'ERROR',
+          message: `Failed to set model: ${String(err)}`,
+          conversationId: context.id,
+          code: 'SET_MODEL_ERROR',
+        });
+      });
+      context.broadcastFn(context.clientIds, {
+        type: 'MODEL_CHANGED',
+        conversationId: context.id,
+        provider: event.provider,
+        modelId: event.modelId,
+      });
+    },
+
+    // --- COMPACT ---
+    effectCompact: ({ context, event }) => {
+      if (event.type !== 'COMPACT') return;
+      context.session.compact(event.customInstructions).catch((err) => {
+        context.broadcastFn(context.clientIds, {
+          type: 'ERROR',
+          message: `Compaction failed: ${String(err)}`,
+          conversationId: context.id,
+          code: 'COMPACT_ERROR',
+        });
+      });
+    },
   },
 }).createMachine({
   id: 'conversation',
@@ -231,6 +282,7 @@ export const conversationMachine = setup({
     agentRef: input.agentRef,
     agent: input.agent,
     title: input.title,
+    model: input.initialModel ?? null,
     clientIds: input.clientIds,
     createdAt: input.createdAt,
     thinkingLevel: input.initialThinkingLevel ?? 'off',
@@ -250,6 +302,8 @@ export const conversationMachine = setup({
         ABORT: { actions: 'effectAbort' },
         SET_AGENT: { actions: ['assignSetAgent', 'effectSetAgent'] },
         SET_THINKING_LEVEL: { actions: ['assignThinkingLevel', 'effectSetThinkingLevel'] },
+        SET_MODEL: { actions: ['assignSetModel', 'effectSetModel'] },
+        COMPACT: { actions: 'effectCompact' },
         ADD_CLIENT: { actions: 'assignAddClient' },
         REMOVE_CLIENT: { actions: 'assignRemoveClient' },
         DISPOSE: {
@@ -274,6 +328,8 @@ export const conversationMachine = setup({
         },
         SET_AGENT: { actions: ['assignSetAgent', 'effectSetAgent'] },
         SET_THINKING_LEVEL: { actions: ['assignThinkingLevel', 'effectSetThinkingLevel'] },
+        SET_MODEL: { actions: ['assignSetModel', 'effectSetModel'] },
+        COMPACT: { actions: 'effectCompact' },
         ADD_CLIENT: { actions: 'assignAddClient' },
         REMOVE_CLIENT: { actions: 'assignRemoveClient' },
       },
