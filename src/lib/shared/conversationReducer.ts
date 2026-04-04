@@ -193,11 +193,13 @@ function applyKnownSdkEventToConv(
       if (bannerIdx !== -1) {
         const banner = newMessages[bannerIdx] as SystemMessage;
         const tokensBefore = sdkEvent.result?.tokensBefore;
+        const summary = sdkEvent.result?.summary;
         newMessages[bannerIdx] = {
           ...banner,
           status: 'completed',
           content: tokensBefore ? `Context compressed (was ${formatTokenCount(tokensBefore)} tokens)` : 'Context compressed',
           tokensBefore,
+          compactionSummary: summary,
         };
       }
       break;

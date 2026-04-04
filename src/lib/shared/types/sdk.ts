@@ -47,7 +47,7 @@ export type KnownSdkEvent =
   | { type: 'auto_retry_start'; errorMessage?: string }
   | { type: 'auto_retry_end'; success?: boolean; finalError?: string }
   | { type: 'compaction_start'; reason: 'manual' | 'threshold' | 'overflow' }
-  | { type: 'compaction_end'; reason: 'manual' | 'threshold' | 'overflow'; result?: { tokensBefore: number }; aborted?: boolean };
+  | { type: 'compaction_end'; reason: 'manual' | 'threshold' | 'overflow'; result?: { summary: string; tokensBefore: number }; aborted?: boolean };
 
 /**
  * Loose fallback for unrecognised SDK events we just forward to the client.

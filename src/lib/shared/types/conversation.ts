@@ -48,6 +48,7 @@ export interface SystemMessage {
   systemType: 'compaction';
   status: 'running' | 'completed';
   tokensBefore?: number;
+  compactionSummary?: string;
   timestamp: number;
 }
 
